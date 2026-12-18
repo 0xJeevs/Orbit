@@ -21,14 +21,14 @@ gi.require_version('Gtk4LayerShell', '1.0')
 gi.require_version('Gsk', '4.0')
 gi.require_version('GdkPixbuf', '2.0')
 gi.require_version('Graphene', '1.0')
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk, Gtk4LayerShell as LayerShell, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Gtk4LayerShell as LayerShell, Pango  # noqa: E402
 
 from . import settings as prefs  # noqa: E402
 from .activity import Activity  # noqa: E402
 from .notifications import NotificationFeed, task_key  # noqa: E402
 from .notes import NotesPanel  # noqa: E402
 from .paths import POSITION_FILE, ROOT, STATE_DIR  # noqa: E402
-from .sprite import BOX_H, BOX_W, DragDirection, SpriteView, pet_state, travel_duration  # noqa: E402
+from .sprite import BOX_H, BOX_W, DragDirection, SpriteView, load_flea, pet_state, travel_duration  # noqa: E402
 from .store import Store, now_ms  # noqa: E402
 from .tasks import open_threads, start_task  # noqa: E402
 from .usage import agy_usage, available_usage, claude_usage, codex_usage, recent_usage  # noqa: E402
@@ -63,14 +63,9 @@ def _age(t):
 class FleaView(Gtk.Picture):
     """A flea marker that plays animated WebP/GIF files frame by frame."""
 
-    def __init__(self, path):
+    def __init__(self, animation):
         super().__init__(content_fit=Gtk.ContentFit.CONTAIN)
-        try:
-            self.animation = GdkPixbuf.PixbufAnimation.new_from_file(str(path))
-        except GLib.Error:
-            self.animation = None
-            self.set_filename(str(path))
-            return
+        self.animation = animation
         self.iter = self.animation.get_iter(None)
         self._show()
 
@@ -1042,8 +1037,8 @@ class PetWindow(Gtk.ApplicationWindow):
         """Queue a flea at surface coordinates; the pet runs to collect them in order."""
         if len(self.fleas) >= 32 or self.dragging:
             return False
-        flea_file = next((f for f in (STATE_DIR / 'sprites/flea/flea-animated.webp', STATE_DIR / 'sprites/flea/Flea.png') if f.exists()), None)
-        widget = FleaView(flea_file) if flea_file else Gtk.Label(label='🪳')
+        animation = load_flea()
+        widget = FleaView(animation) if animation else Gtk.Label(label='🪳')
         widget.set_size_request(px(44), px(64))
         widget.set_can_target(False)
         self.fixed.put(widget, 0, 0)

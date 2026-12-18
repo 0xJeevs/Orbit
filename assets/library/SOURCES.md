@@ -4,6 +4,8 @@ Beatrice by legeling, from https://github.com/legeling/awesome-codex-pet/tree/ma
 
 Hornet is from Hollow Knight: Silksong by Team Cherry, via the [Ilves15 sprite pack](https://ilves15.itch.io/hollow-knight-silksong-sprites). Team Cherry owns the art. The assets are included for fan use and have no open license.
 
+The [flea marker](../flea/) uses Team Cherry’s Hollow Knight: Silksong artwork. The existing animation was extracted using [Yuki’s Caravan Troupe Flea animation metadata](https://drive.google.com/file/d/17NqXVzjUELwQXbRyLZlMVIPH67dDnW0Z/view). Orbit includes the ready-to-use WebP and a static PNG fallback.
+
 Other personal pets with unspecified licenses are not bundled. Upload your own sheets in Settings.
 
 ## Rebuilding Hornet

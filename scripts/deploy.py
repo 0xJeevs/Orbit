@@ -12,6 +12,7 @@ from integration import APP, COMMAND, DESKTOP, LEGACY, MANIFEST, ROOT, reload_co
 
 MARKER = '.orbit-installed'
 ENTRY_TAG = 'X-Orbit-Managed=true'
+FLEA_FILES = ('assets/flea/flea-animated.webp', 'assets/flea/Flea.png')
 
 
 def stage(destination):
@@ -21,6 +22,7 @@ def stage(destination):
         'scripts/integration.py', 'scripts/deploy.py', 'scripts/emit.py', 'scripts/summon.py',
         'scripts/threads.py', 'scripts/agy-usage.py', 'assets/beatrice-legeling/original/LICENSE',
         'assets/library/pets.json', 'assets/library/SOURCES.md',
+        *FLEA_FILES,
     )]
     for pattern in ('src/orbit/*.py', 'src/orbit/*.css', 'assets/icons/**/*.svg', 'assets/icons/**/*.png'):
         files.extend(path.relative_to(ROOT) for path in ROOT.glob(pattern))

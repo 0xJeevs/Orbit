@@ -10,7 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'src'))
 os.environ['XDG_STATE_HOME'] = tempfile.mkdtemp()
 
-from orbit import settings, terminal  # noqa: E402
+from orbit import settings, sprite, terminal  # noqa: E402
 from orbit.desktop_ipc import desktop_url  # noqa: E402
 from orbit.note_markdown import preview  # noqa: E402
 from orbit.note_store import new_note, read_book  # noqa: E402
@@ -21,6 +21,30 @@ from orbit.terminal import PANEL, _updates, dock_geometry, kitty_command  # noqa
 from orbit.usage import available_usage, normalize_agy, normalize_claude, normalize_codex, recent_usage  # noqa: E402
 
 NOW = 1_800_000_000_000
+
+
+class FleaTest(unittest.TestCase):
+    def test_empty_state_uses_bundled_flea(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sprite, 'STATE_DIR', pathlib.Path(tmp)):
+            marker = sprite.load_flea()
+            self.assertIsNotNone(marker)
+            self.assertIsNotNone(marker.get_iter(None).get_pixbuf())
+
+    def test_personal_flea_then_bundled_png_if_webp_fails(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sprite, 'STATE_DIR', pathlib.Path(tmp)):
+            folder = sprite.STATE_DIR / 'sprites/flea'
+            folder.mkdir(parents=True)
+            custom = folder / 'Flea.png'
+            custom.write_bytes((sprite.ROOT / 'assets/icons/tray.png').read_bytes())
+            with mock.patch.object(sprite.GdkPixbuf.PixbufAnimation, 'new_from_file') as decode:
+                self.assertIs(sprite.load_flea(), decode.return_value)
+                decode.assert_called_once_with(str(custom))
+                custom.unlink()
+                decode.reset_mock()
+                decode.side_effect = [sprite.GLib.Error('WebP unavailable'), mock.sentinel.png]
+                self.assertIs(sprite.load_flea(), mock.sentinel.png)
+                self.assertEqual([pathlib.Path(c.args[0]).name for c in decode.call_args_list],
+                                 ['flea-animated.webp', 'Flea.png'])
 
 
 class NotesTest(unittest.TestCase):

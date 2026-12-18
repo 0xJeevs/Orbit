@@ -10,11 +10,26 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
+from .paths import ROOT, STATE_DIR  # noqa: E402
 from .settings import sheet_path  # noqa: E402
 
 BOX_W, BOX_H = 150, 129
 _frames_cache = {}
 _ALPHA_MASK = bytes(int(a > 8) for a in range(256))
+
+
+def load_flea():
+    """Prefer personal markers, then use the installed animation or its PNG fallback."""
+    for folder in (STATE_DIR / 'sprites/flea', ROOT / 'assets/flea'):
+        for name in ('flea-animated.webp', 'Flea.png'):
+            path = folder / name
+            if path.is_file():
+                try:
+                    return GdkPixbuf.PixbufAnimation.new_from_file(str(path))
+                except GLib.Error:
+                    # Some GdkPixbuf installations cannot decode animated WebP.
+                    continue
+    return None
 
 
 def _frames(config):

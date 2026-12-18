@@ -7,11 +7,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from deploy import check_destinations, deploy
+from deploy import FLEA_FILES, check_destinations, deploy
 from integration import APP, COMMAND, CONFIG, ROOT, block, hook_edits, hook_paths, installation, remove_block
 
 
 def check_runtime():
+    for asset in FLEA_FILES:
+        if not (ROOT / asset).is_file():
+            raise RuntimeError(f'Missing flea marker {asset}. Update your checkout and reinstall Orbit.')
     if not shutil.which('hyprctl'):
         raise RuntimeError('Missing hyprctl. Install Hyprland and start a session first.')
     # Use the same interpreter and layer-shell preload as the installed launcher.
