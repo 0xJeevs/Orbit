@@ -1,5 +1,6 @@
-"""Settings normalization, compatible with the settings.json written by the Electron build."""
+"""Normalize settings and resolve bundled sprite sheets."""
 import json
+import math
 import os
 import re
 from urllib.parse import unquote, urlparse
@@ -7,8 +8,16 @@ from urllib.parse import unquote, urlparse
 from .paths import ROOT, SETTINGS_FILE, STATE_DIR
 
 STATES = ['idle', 'walking', 'dragging', 'working', 'waiting', 'done', 'error', 'unknown']
+MIN_GAIT_SPEED, MAX_GAIT_SPEED = 0.1, 2.0
 HARNESSES = ['codex-cli', 'codex-desktop', 'claude', 'antigravity']
+TOOLBAR = {
+    'notes': ('notes', 'Quick notes'), 'usage': ('usage', 'Usage remaining'),
+    'terminal': ('terminal', 'Terminal'), 'cards': ('inbox', 'Task notifications'), 'chat': ('chat', 'Message'),
+}
+TERMINAL_DIMENSIONS = {'terminalWidth': (320, 1600, 640), 'terminalHeight': (180, 1000, 350)}
 DEFAULTS = {
+    'pinPanels': False, **{key: limits[2] for key, limits in TERMINAL_DIMENSIONS.items()},
+    'toolbar': ['notes', 'usage', 'terminal', 'cards'],
     'animations': True, 'controls': False, 'hoverDelay': 750, 'completionMinutes': 10,
     'harness': 'codex-cli', 'usageBar': None, 'petScale': 1, 'movementSpeed': 700,
     'petName': 'Orbit', 'fleaMinutes': [8, 15], 'activeSpritePet': '', 'spritePets': [],
@@ -17,8 +26,9 @@ DEFAULTS = {
 
 def _num(value, low, high, default=0):
     try:
-        return max(low, min(high, float(value)))
-    except (TypeError, ValueError):
+        number = float(value)
+        return max(low, min(high, number)) if math.isfinite(number) else default
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -41,6 +51,26 @@ def _sheets(value):
         }
         if entry.get('facing') in ('left', 'right'):
             sheet['facing'] = entry['facing']
+        clips = entry.get('clips')
+        if isinstance(clips, dict) and clips and all(
+            isinstance(seq, list) and seq and all(type(n) is int and 0 <= n < frames for n in seq)
+            for seq in clips.values()
+        ):
+            sheet['clips'] = clips
+            if state == 'walking':
+                # Keep the user's changes separate from refreshable preset defaults.
+                for key in ('speedMultipliers', 'speedOverrides'):
+                    speeds = entry.get(key)
+                    if isinstance(speeds, dict):
+                        factors = {name: factor for name, factor in speeds.items() if name in clips
+                                   and type(factor) in (int, float) and MIN_GAIT_SPEED <= factor <= MAX_GAIT_SPEED}
+                        if factors:
+                            sheet[key] = factors
+            enabled = entry.get('enabledClips')
+            if isinstance(enabled, list):
+                selected = [name for name in clips if name in enabled]
+                if 0 < len(selected) < len(clips):
+                    sheet['enabledClips'] = selected
         sheets[state] = sheet
     return sheets
 
@@ -82,7 +112,13 @@ def normalize(value=None):
         bar = None
     else:
         bar = {'provider': bar['provider'], 'label': bar['label']}
+    buttons = value.get('toolbar')
+    toolbar = list(dict.fromkeys(k for k in buttons if isinstance(k, str) and k in TOOLBAR)) if isinstance(buttons, list) else []
     return {
+        'toolbar': toolbar or list(DEFAULTS['toolbar']),
+        'pinPanels': value.get('pinPanels') is True,
+        **{key: round(_num(value[key], low, high, default)) if type(value.get(key)) in (int, float) else default
+           for key, (low, high, default) in TERMINAL_DIMENSIONS.items()},
         'usageBar': bar, 'spritePets': pets, 'activeSpritePet': active['id'] if active else '',
         'petScale': _num(value.get('petScale'), .6, 2.4, 1) if 'petScale' in value else 1,
         'movementSpeed': _num(value.get('movementSpeed'), 150, 1800, 700) if 'movementSpeed' in value else 700,
@@ -117,6 +153,41 @@ def load():
     if loaded is None or not loaded['spritePets']:
         base = loaded or {}
         loaded = normalize({**base, 'spritePets': bundled_pets()})
+    else:
+        # Match by file as well as pet ID. Copies of the preset can use the
+        # bundled sheets under another ID, and uploads have their own URLs.
+        presets = bundled_pets()
+        library = {pet['id']: _sheets(pet['spriteSheets']) for pet in presets}
+        old_rates = {clip['sheet']: pet['previousFps'][state] for pet in presets
+                     for state, clip in pet['spriteSheets'].items() if state in pet.get('previousFps', {})}
+        # Older settings used absolute URLs into the checkout. Rebase only
+        # known library assets, leaving user uploads in the state directory.
+        assets = {clip['sheet'].rsplit('/assets/', 1)[1]: clip
+                  for sheets in library.values() for clip in sheets.values()}
+        for pet in loaded['spritePets']:
+            sheets = pet['spriteSheets']
+            for saved in sheets.values():
+                clip = assets.get(saved['sheet'].rpartition('/assets/')[2])
+                if not clip:
+                    continue
+                saved['sheet'] = clip['sheet']
+                if clip.get('clips'):
+                    if saved.get('clips') != clip['clips'] and saved['fps'] == old_rates.get(saved['sheet']):
+                        saved['fps'] = clip['fps']
+                    saved.update({key: clip[key] for key in ('name', 'frames', 'columns', 'clips')})
+                    if 'speedMultipliers' in clip:
+                        saved['speedMultipliers'] = clip['speedMultipliers']
+                    if 'speedOverrides' in saved:
+                        saved['speedOverrides'] = {name: value for name, value in saved['speedOverrides'].items()
+                                                   if name in clip['clips']}
+                        if not saved['speedOverrides']:
+                            del saved['speedOverrides']
+                    if 'enabledClips' in saved:
+                        saved['enabledClips'] = [name for name in saved['enabledClips'] if name in clip['clips']]
+                        if not saved['enabledClips']:
+                            del saved['enabledClips']
+            for state, clip in library.get(pet['id'], {}).items():
+                sheets.setdefault(state, clip)
     return loaded
 
 

@@ -1,23 +1,18 @@
 # Architecture
 
-```text
-orbit/
-├── src/
-│   ├── main/          Electron lifecycle, preload bridges, agent adapters and state
-│   └── renderer/      Pet and settings UI, styles, animation playback
-├── scripts/           Python hooks, agent discovery, X11 input shape and installation
-├── assets/            Sprite library, original sources, attribution and icons
-├── tests/             Node unit tests and isolated Python installation tests
-├── docs/              Architecture notes
-├── start.sh           Launch using system Electron
-├── install.py         Stable installer entry point
-└── uninstall.py       Stable uninstaller entry point
-```
+Orbit runs as one GTK 4 application on Hyprland. The launcher preloads the layer-shell library before Wayland initializes. GTK registers the application as `foundation.orbit.AgentPet` on the session bus. Launching it again toggles the existing window.
 
-Electron loads `src/main/main.cjs` through the root `package.json`. Main-process modules own desktop windows, geometry, state persistence, and local agent communication. Sandboxed preloads expose narrow IPC methods to the renderers in `src/renderer`.
+## Application
 
-Python helpers in `scripts` read agent metadata, receive passive hook events, and constrain X11 input to visible controls. Hyprland's Lua policy handles compositor focus eligibility. Dragging uses absolute compositor coordinates rather than accumulating browser motion events.
+- `src/orbit/app.py` handles application actions, the tray and the local summon socket. `window.py` places the pet and panels on a transparent Wayland surface. Its input region only includes visible controls and artwork.
+- `sprite.py` renders the active clip and handles drag direction and travel speed. `settings.py` resolves the bundled sprite manifest in `assets/library/pets.json`. `settings_window.py` provides the preferences UI.
+- `activity.py`, `store.py` and `notifications.py` track agent sessions and task cards. `tasks.py`, `desktop_ipc.py` and `scripts/threads.py` handle conversation discovery and messages.
+- `usage.py` collects quota readings. `usage_panel.py` displays available limits and manages the collapsed meter selection.
+- `notes.py` and the `note_*` modules handle the local notebook, Markdown previews and image attachments. `terminal.py` docks a persistent Kitty session per monitor.
+- `paths.py` keeps personal data under the XDG state directory, separate from the installed application.
 
-Bundled sprite metadata contains paths relative to the repository root. `bundled-pets.cjs` resolves them at runtime, so moving the checkout does not break the bundled library. Uploaded sheets and settings live in the user's state directory, outside source control.
+## Installation
 
-Installation implementation lives in `scripts`; root wrappers preserve the documented commands. Integration records and backups are local to the user. Source paths are computed from file locations, rather than the current working directory.
+The root Python commands invoke the corresponding scripts in `scripts/`. The installer checks the Python imports, GTK libraries, sprite files and the Hyprland Lua API. `deploy.py` stages a copy under the XDG data directory, installs the command and desktop entry, and keeps the previous copy until configuration reload succeeds. `integration.py` manages the Lua block and optional agent hooks.
+
+The installed copy includes the application, runtime assets, helper scripts and uninstaller. The checkout, sprite source pack and maintainer tooling are unnecessary at runtime. Uninstall preserves user state and backups.

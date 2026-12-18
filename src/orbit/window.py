@@ -7,7 +7,8 @@ import json
 import os
 import math
 import random
-import re
+import subprocess
+import sys
 import threading
 import time
 
@@ -25,15 +26,16 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk, Gtk4Lay
 from . import settings as prefs  # noqa: E402
 from .activity import Activity  # noqa: E402
 from .notifications import NotificationFeed, task_key  # noqa: E402
+from .notes import NotesPanel  # noqa: E402
 from .paths import POSITION_FILE, ROOT, STATE_DIR  # noqa: E402
-from .sprite import BOX_H, BOX_W, DragDirection, SpriteView, pet_state  # noqa: E402
+from .sprite import BOX_H, BOX_W, DragDirection, SpriteView, pet_state, travel_duration  # noqa: E402
 from .store import Store, now_ms  # noqa: E402
 from .tasks import open_threads, start_task  # noqa: E402
-from .usage import agy_usage, claude_usage, codex_usage  # noqa: E402
+from .usage import agy_usage, available_usage, claude_usage, codex_usage, recent_usage  # noqa: E402
+from .usage_panel import USAGE_COLORS, UsagePanel  # noqa: E402
 
 NAMES = {'claude': 'Claude Code', 'codex-cli': 'Codex CLI', 'codex-desktop': 'Codex Desktop', 'antigravity': 'AGY CLI'}
-# Sizes in Electron CSS pixels. set_ui_scale() converts them to logical pixels so the
-# pet keeps the size it had under XWayland, which ignores fractional monitor scaling.
+# Convert pixel sizes to logical units on fractionally scaled monitors.
 UI = 1.0
 BASE = {'PANEL_W': 358, 'PANEL_H': 430, 'TOOLBAR_W': 132, 'TOOLBAR_H': 40, 'GAP': 8, 'MINI_W': 32, 'MINI_H': 6}
 PANEL_W, PANEL_H, TOOLBAR_W, TOOLBAR_H, GAP = 358, 430, 132, 40, 8
@@ -51,48 +53,6 @@ def set_ui_scale(factor):
 
 def px(value):
     return round(value * UI)
-USAGE_COLORS = {'codex': '#eeeeee', 'claude': '#ee9877', 'antigravity': '#8bdba4'}
-
-
-def _quota_meter(color, fraction):
-    """Thin quota bar drawn directly, so themes can't restyle or resize it."""
-    def draw(_area, ctx, width, height):
-        radius = height / 2
-
-        def pill(w):
-            ctx.new_sub_path()
-            ctx.arc(w - radius, radius, radius, -math.pi / 2, math.pi / 2)
-            ctx.arc(radius, radius, radius, math.pi / 2, 3 * math.pi / 2)
-            ctx.close_path()
-        ctx.set_source_rgb(0x4b / 255, 0x46 / 255, 0x4f / 255)
-        pill(width)
-        ctx.fill()
-        if fraction > 0:
-            ctx.set_source_rgb(*(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)))
-            pill(max(height, width * min(1, fraction)))
-            ctx.fill()
-    meter = Gtk.DrawingArea(css_classes=['usage-meter'], hexpand=True, valign=Gtk.Align.CENTER)
-    meter.set_content_height(px(4))
-    meter.set_draw_func(draw)
-    return meter
-
-
-def reset_countdown(reset_ms, now):
-    """'Resets in 2h 14m' style text for a quota window's reset time."""
-    left = max(0, int((reset_ms - now) / 1000))
-    if not left:
-        return 'Resetting…'
-    days, hours, minutes = left // 86400, left % 86400 // 3600, left % 3600 // 60
-    text = f'{days}d {hours}h' if days else f'{hours}h {minutes}m' if hours else f'{max(1, minutes)}m'
-    return 'Resets in ' + text
-
-
-def _usage_label(label):
-    """Shorten provider quota names the same way the Electron build did."""
-    label = re.sub(r'^(gemini|3p)-(5h|weekly)$', lambda m: ('Gemini' if m[1] == 'gemini' else 'Claude / GPT') + ' · ' + ('Week' if m[2] == 'weekly' else '5h'), label)
-    for old, new in (('Gemini Models', 'Gemini'), ('Claude and GPT models', 'Claude / GPT'), ('Five Hour Limit Remaining', '5h'), ('Weekly Limit Remaining', 'Week')):
-        label = label.replace(old, new)
-    return {'Session': '5h', 'Weekly': 'Week', 'Monthly': 'Month'}.get(label, label)
 
 
 def _age(t):
@@ -145,7 +105,8 @@ class PetWindow(Gtk.ApplicationWindow):
         self.toolbar_pinned = self.settings['controls']
         self.panel_view = None
         self.toolbar_shown, self.morph = False, 0.0
-        self.fleas, self.current_flea, self.run = [], None, None
+        self.fleas, self.run = [], None
+        self.last_completion, self.celebrating = None, False
         self.selected_thread, self.threads = '', []
 
         LayerShell.init_for_window(self)
@@ -154,7 +115,7 @@ class PetWindow(Gtk.ApplicationWindow):
         for edge in (LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM, LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT):
             LayerShell.set_anchor(self, edge, True)
         LayerShell.set_exclusive_zone(self, -1)
-        # No keyboard focus by default, so hovering the pet never steals focus; the composer asks for it.
+        # No keyboard focus by default, only panels with text input ask for it.
         LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.NONE)
         self._restore_position()
 
@@ -166,13 +127,15 @@ class PetWindow(Gtk.ApplicationWindow):
         self._build_panel()
 
         controller = Gtk.EventControllerKey()
-        controller.connect('key-pressed', lambda _c, key, *_: key == Gdk.KEY_Escape and self.open_panel(None))
+        controller.connect('key-pressed', lambda _c, key, *_: key == Gdk.KEY_Escape and self.panel_view != 'terminal' and self.open_panel(None))
         self.add_controller(controller)
 
         self._region_key = None
         self.connect('realize', self._realized)
         try:
-            self.store.usage.update(json.loads((STATE_DIR / 'usage-cache.json').read_text()))
+            cached = json.loads((STATE_DIR / 'usage-cache.json').read_text())
+            self.store.usage.update(recent_usage(cached, now_ms()))
+            self.store.usage_status = dict.fromkeys(self.store.usage, 'cached')
         except (OSError, ValueError):
             pass
         self.activity.poll()
@@ -181,7 +144,6 @@ class PetWindow(Gtk.ApplicationWindow):
         self.refresh_usage()
         GLib.timeout_add_seconds(300, lambda: self.refresh_usage() or True)
         self._arm_random_flea()
-        GLib.timeout_add_seconds(30, self._tick_reset_labels)
         self.update_controls()
 
     # ---- construction -------------------------------------------------
@@ -201,11 +163,24 @@ class PetWindow(Gtk.ApplicationWindow):
         self.sprite.add_controller(menu)
 
     def _build_toolbar(self):
-        self.toolbar = Gtk.Box(css_classes=['toolbar'], halign=Gtk.Align.CENTER, homogeneous=True, overflow=Gtk.Overflow.VISIBLE)
-        self.toolbar.set_size_request(TOOLBAR_W, TOOLBAR_H)
-        for icon, tip, view in (('chat', 'Message a conversation', 'chat'), ('usage', 'Usage remaining', 'usage'),
-                                ('inbox', 'Task notifications', 'cards')):
+        self.toolbar = Gtk.Box(css_classes=['toolbar'], halign=Gtk.Align.CENTER, overflow=Gtk.Overflow.VISIBLE)
+        self.toolbar.set_size_request(-1, TOOLBAR_H)
+        self.pin = Gtk.ToggleButton(visible=False, focus_on_click=False, css_classes=['panel-pin'],
+                                    active=self.settings['pinPanels'], valign=Gtk.Align.CENTER)
+        self._pin_style()
+        self.pin.connect('toggled', self._toggle_pin)
+        self.toolbar.append(self.pin)
+        self.pin_divider = Gtk.Separator(visible=False, orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.toolbar.append(self.pin_divider)
+        self.toolbar_actions = Gtk.Box(homogeneous=True, hexpand=True, overflow=Gtk.Overflow.VISIBLE)
+        self.toolbar.append(self.toolbar_actions)
+        self.toolbar_buttons = {}
+        self.toolbar_items = {}
+        self._shown_buttons = None
+        for view, (icon, tip) in prefs.TOOLBAR.items():
             button = Gtk.Button(child=Gtk.Image.new_from_file(str(ICONS / f'{icon}.svg')), tooltip_text=tip)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [tip])
+            self.toolbar_buttons[view] = button
             button.connect('clicked', lambda _b, v=view: self._toggle_view(v))
             if view == 'cards':
                 overlay = Gtk.Overlay(child=button, overflow=Gtk.Overflow.VISIBLE)
@@ -213,21 +188,49 @@ class PetWindow(Gtk.ApplicationWindow):
                 overlay.add_overlay(self.badge)
                 overlay.set_clip_overlay(self.badge, False)
                 overlay.connect('get-child-position', self._badge_position)
-                self.toolbar.append(overlay)
+                self.toolbar_items[view] = overlay
             else:
-                self.toolbar.append(button)
+                self.toolbar_items[view] = button
+            self.toolbar_actions.append(self.toolbar_items[view])
         # Always laid out (so its real size is known); invisible and unclickable while collapsed.
         self.toolbar.set_opacity(0)
         self.toolbar.set_can_target(False)
         self.fixed.put(self.toolbar, 0, 0)
         # The toolbar rests as a small bar that shows the selected quota; it opens on click.
         # Drawn rather than resized, so the morph never triggers a relayout.
-        self.mini_usage = Gtk.DrawingArea(can_target=False)
+        self.mini_usage = Gtk.DrawingArea(can_target=False, css_classes=['toolbar-surface'])
         self.mini_usage.set_size_request(TOOLBAR_W, TOOLBAR_H)
         self.mini_usage.set_draw_func(self._draw_bar)
         self.quota_fill = (0, None)
         self.fixed.put(self.mini_usage, 0, 0)
         self.mini_usage.insert_before(self.fixed, self.toolbar)
+
+    def _pin_style(self):
+        pinned = self.pin.get_active()
+        label = 'Unpin panels' if pinned else 'Pin panels to follow the pet'
+        self.pin.set_child(Gtk.Image.new_from_file(str(ICONS / ('pin-on.svg' if pinned else 'pin.svg'))))
+        self.pin.set_tooltip_text(label)
+        self.pin.update_property([Gtk.AccessibleProperty.LABEL], [label])
+
+    def _toggle_pin(self, button):
+        self._pin_style()
+        self.settings['pinPanels'] = button.get_active()
+        prefs.save(self.settings)
+
+    def _sync_toolbar(self):
+        order = self.settings['toolbar']
+        if order == self._shown_buttons:
+            return
+        self._shown_buttons = order.copy()
+        for key, item in self.toolbar_items.items():
+            item.set_visible(key in order)
+        previous = None
+        for key in order:
+            item = self.toolbar_items[key]
+            self.toolbar_actions.reorder_child_after(item, previous)
+            previous = item
+        self.toolbar_actions.set_size_request(px(4 + 40 * len(order)), -1)
+        self.layout()
 
     def _badge_position(self, overlay, widget, rect):
         """Sit the badge on the button's top-right corner, overhanging the toolbar edge like the original."""
@@ -248,9 +251,16 @@ class PetWindow(Gtk.ApplicationWindow):
         self.cards.add_controller(wheel)
         self.cards_scroll = Gtk.ScrolledWindow(child=self.cards, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.stack.add_named(self.cards_scroll, 'cards')
-        self.usage_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.usage_box = UsagePanel(self.select_usage_bar, self.refresh_usage)
         self.usage_scroll = Gtk.ScrolledWindow(child=self.usage_box, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.stack.add_named(self.usage_scroll, 'usage')
+        self.notes = NotesPanel(px)
+        self.stack.add_named(self.notes, 'notes')
+        self.terminal = None
+        self.terminal_timer = None
+        terminal_error = Gtk.Label(label='Kitty could not open. Check that kitty and kitten are installed.',
+                                   wrap=True, css_classes=['empty'])
+        self.stack.add_named(terminal_error, 'terminal-error')
         self.stack.add_named(self._build_composer(), 'chat')
         self.toast = Gtk.Label(css_classes=['toast'], wrap=True, visible=False, margin_top=6)
         self.panel.append(self.stack)
@@ -285,7 +295,7 @@ class PetWindow(Gtk.ApplicationWindow):
         return box
 
     def _pill(self, expand):
-        """A rounded picker: a button whose popover lists choices, like the Electron composer."""
+        """A rounded picker with a popover listing the choices."""
         label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, hexpand=True, max_width_chars=1 if expand else -1)
         button = Gtk.MenuButton(css_classes=['pill'], hexpand=expand, always_show_arrow=False)
         inner = Gtk.Box(spacing=4)
@@ -392,20 +402,26 @@ class PetWindow(Gtk.ApplicationWindow):
         self.above = above
         offset = float(self._active_pet().get('offsetY') or 0)
         # Use the toolbar's real size so the drawn background and the icons line up exactly.
-        tw = max(TOOLBAR_W, self.toolbar.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
+        tw = self.toolbar.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
         th = max(TOOLBAR_H, self.toolbar.measure(Gtk.Orientation.VERTICAL, tw)[1])
         if self.mini_usage.get_size_request() != (tw, th):
             self.mini_usage.set_size_request(tw, th)
             GLib.idle_add(self.layout)
         bar_y = round(self.pet_y + top - offset - th if above else self.pet_y + bottom + offset)
         center = self.pet_x + pw / 2
-        bar_x = round(max(0, min(center - tw / 2, width - tw)))
+        # Grow the left edge for the pin without moving the action under the pointer.
+        self.pin_width = sum(w.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+                             for w in (self.pin, self.pin_divider) if w.get_visible())
+        actions_x = round(center - (tw - self.pin_width) / 2)
+        bar_x = max(0, min(actions_x - self.pin_width, width - tw))
         # Near a screen edge the toolbar is pushed inward; the resting bar still sits under the pet.
         shift = max(MINI_W / 2 - tw / 2, min(center - bar_x - tw / 2, tw / 2 - MINI_W / 2))
         if shift != getattr(self, 'bar_shift', 0):
             self.bar_shift = shift
             self.mini_usage.queue_draw()
         self._place(self.toolbar, bar_x, bar_y)
+        if self.terminal and not self.terminal_timer and self._terminal_rect() != self.terminal_rect:
+            self.terminal_timer = GLib.timeout_add(16, self._move_terminal)
         # The resting bar morphs into the toolbar: morph 0 is the 32x6 bar, 1 the full toolbar.
         self._place(self.mini_usage, bar_x, bar_y)
         if self.panel.get_visible():
@@ -476,7 +492,7 @@ class PetWindow(Gtk.ApplicationWindow):
             self._place(widget, *self.places[widget])
 
     def _reveal(self, widget, visible, offset, scale_from, origin_bottom=False, duration=None):
-        """Fade and slide a widget in or out, like the Electron panel transitions."""
+        """Fade and slide a widget in or out."""
         width = widget.get_width() or widget.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
         height = widget.get_height() or widget.measure(Gtk.Orientation.VERTICAL, width)[1]
         origin = (width / 2, height if origin_bottom else 0)
@@ -544,7 +560,8 @@ class PetWindow(Gtk.ApplicationWindow):
             return
         if not self.drag_moved:
             self.drag_moved, self.walking, self.dragging = True, True, True
-            self.open_panel(None)
+            if self.panel_view and not self.settings['pinPanels']:
+                self.open_panel(None)
         direction = self.drag_direction.update(dx, time.monotonic(), dy)
         self.direction = direction
         self.move_pet(self.drag_origin[0] + dx, self.drag_origin[1] + dy)
@@ -562,7 +579,7 @@ class PetWindow(Gtk.ApplicationWindow):
             self.toolbar_pinned = not self.toolbar_pinned
             if not self.toolbar_pinned:
                 self.open_panel(None)
-            self.update_controls()
+        self.update_controls()
 
     def _context_menu(self, gesture, _n, x, y):
         menu = Gio.Menu()
@@ -576,7 +593,7 @@ class PetWindow(Gtk.ApplicationWindow):
         popover.popup()
 
     def update_controls(self):
-        show = bool(self.toolbar_pinned or self.panel_view) and not self.dragging
+        show = bool(self.panel_view or self.toolbar_pinned)
         self.layout()
         if show == self.toolbar_shown:
             return
@@ -599,15 +616,17 @@ class PetWindow(Gtk.ApplicationWindow):
     def apply_settings(self, value):
         """Apply settings edited elsewhere, keeping the pet's centre fixed when it is resized."""
         old_w, old_h = self.pet_size()
+        if value['controls'] != self.settings['controls']:
+            self.toolbar_pinned = value['controls']
         self.settings = value
+        if self.panel_view in ('notes', 'usage', 'cards', 'terminal') and self.panel_view not in value['toolbar']:
+            self.open_panel(None)
         if list(value['fleaMinutes']) != getattr(self, '_flea_range', None):
             self._arm_random_flea()
         new_w, new_h = self.pet_size()
         self.sprite.resize(value['petScale'] * UI)
         self.pet_x += (old_w - new_w) / 2
         self.pet_y += (old_h - new_h) / 2
-        self.toolbar_pinned = value['controls'] or bool(self.panel_view)
-        self._usage_signature = None
         self.update_sprite()
         self.update_controls()
         self.paint()
@@ -616,27 +635,46 @@ class PetWindow(Gtk.ApplicationWindow):
         from .settings_window import SettingsWindow
         if not getattr(self, 'settings_window', None):
             self.settings_window = SettingsWindow(self)
-            self.settings_window.connect('destroy', lambda *_: setattr(self, 'settings_window', None))
         self.settings_window.present()
 
     def _active_pet(self):
         return next((p for p in self.settings['spritePets'] if p['id'] == self.settings['activeSpritePet']), {})
 
+    def _finish_celebration(self):
+        self.celebrating = False
+        self.update_sprite()
+
     def update_sprite(self):
         if self.settings['petMode'] != 'sprite':
+            self.celebrating = False
             self.sprite.set_robot({'body': self.settings['bodyColor'], 'accent': self.settings['accentColor'],
                                    'face': self.settings['face'], 'state': self.state}, self.settings['animations'] and not self.dragging)
             return
         pet = self._active_pet()
         sheets = pet.get('spriteSheets') or {}
-        state = self.state
+        config = None
         if self.walking:
             config = (sheets.get('dragging') if self.dragging else None) or sheets.get('walking')
+            # Checkbox edits apply to the next trip. Keep the visible gait
+            # paired with the speed already chosen for this destination.
+            if (self.run and config and config.get('clips') and self.sprite.config
+                    and self.sprite.config['sheet'] == config['sheet']):
+                config = self.sprite.config
+        # The notification remains recent for 30 seconds. Celebrate its event
+        # once, even if another activity interrupts it or the store polls again.
+        if (not config and self.state == 'done' and self.settings['animations']
+                and sheets.get('done', {}).get('clips') and sheets.get('idle')):
+            event = max(s['time'] for s in self.sessions if s['status'] == 'done')
+            if event != self.last_completion:
+                self.last_completion, self.celebrating = event, True
+            config = {**sheets['done'], 'event': event} if self.celebrating else sheets['idle']
         else:
-            config = None
-        config = config or sheets.get(state) or sheets.get('idle')
+            self.celebrating = False
+        config = config or sheets.get(self.state) or sheets.get('idle')
         original = -1 if (config or {}).get('facing', pet.get('facing')) == 'left' else 1
-        self.sprite.set_sprite(config, self.settings['animations'], self.direction * original < 0)
+        self.sprite.set_sprite(config, self.settings['animations'], self.direction * original < 0,
+                               once=self.celebrating,
+                               on_finished=self._finish_celebration if self.celebrating else None)
         # A new sheet has different bounds; re-anchor the toolbar now rather than on the next click.
         if self.sprite.visible_rect() != getattr(self, '_anchored_bounds', None):
             self._anchored_bounds = self.sprite.visible_rect()
@@ -663,7 +701,7 @@ class PetWindow(Gtk.ApplicationWindow):
         self._force_paint()
         front = self.cards.get_first_child()
         if front:
-            # The new front card rises from the stack (Electron: 360ms, from 16px and 30% opacity).
+            # The new front card rises from the stack.
             def frame(t):
                 front.set_opacity(.3 + .7 * t)
                 front.set_margin_top(round(px(16) * (1 - t)) if step > 0 else 0)
@@ -671,11 +709,71 @@ class PetWindow(Gtk.ApplicationWindow):
             self._tween('cycle', .36, frame)
         return True
 
+    def _terminal_rect(self):
+        x, y = self.places[self.toolbar]
+        geometry = self._monitor().get_geometry()
+        width, height = self.mini_usage.get_size_request()
+        return {'x': geometry.x + x + (width + self.pin_width) / 2, 'y': geometry.y + y, 'height': height,
+                'above': self.above, 'scale': UI, 'terminalWidth': self.settings['terminalWidth'],
+                'terminalHeight': self.settings['terminalHeight']}
+
+    def _move_terminal(self):
+        rect = self._terminal_rect()
+        if self.terminal and self.terminal_rect != rect:
+            try:
+                if self.terminal.stdin.write((json.dumps(rect) + '\n').encode()) is None:
+                    return True  # Retry the latest position without blocking the GTK thread.
+                self.terminal_rect = rect
+            except BrokenPipeError:
+                pass
+        self.terminal_timer = None
+        return False
+
+    def _open_terminal(self):
+        self.terminal_rect = self._terminal_rect()
+        self.terminal = child = subprocess.Popen(
+            [sys.executable, str(ROOT / 'src/orbit/terminal.py'), json.dumps(self.terminal_rect)],
+            stdin=subprocess.PIPE, bufsize=0)
+        os.set_blocking(child.stdin.fileno(), False)
+
+        def finished(code):
+            if self.terminal is child:
+                self.close_terminal()
+                self.open_panel('terminal-error' if code else None)
+            return False
+
+        threading.Thread(target=lambda: GLib.idle_add(finished, child.wait()), daemon=True).start()
+
+    def close_terminal(self):
+        if self.terminal_timer:
+            GLib.source_remove(self.terminal_timer)
+            self.terminal_timer = None
+        if self.terminal:
+            self.terminal.stdin.close()
+            self.terminal = None
+
     def open_panel(self, view):
         was = self.panel_view
+        if was == 'terminal':
+            self.close_terminal()
+            was = None
+        if was == 'notes' and view != 'notes':
+            self.notes.close()
+        for name, button in self.toolbar_buttons.items():
+            if view == name:
+                button.add_css_class('active')
+            else:
+                button.remove_css_class('active')
         self.panel_view = view
-        if view != 'chat':
-            LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.NONE)
+        self.pin.set_visible(view is not None)
+        self.pin_divider.set_visible(view is not None)
+        if view == 'terminal':
+            self.toolbar_pinned = True
+            self.layout()
+            self._open_terminal()
+            view = None  # Kitty provides its own Wayland surface.
+        keyboard = LayerShell.KeyboardMode.ON_DEMAND if view in ('chat', 'notes', 'usage') else LayerShell.KeyboardMode.NONE
+        LayerShell.set_keyboard_mode(self, keyboard)
         if view:
             self.panel.set_visible(True)
             self.layout()
@@ -692,8 +790,9 @@ class PetWindow(Gtk.ApplicationWindow):
                 for pill in (self.harness, self.thread):
                     pill.get_popover().set_position(side)
                 self.load_threads()
-                LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.ON_DEMAND)
                 self.prompt.grab_focus()
+            elif view == 'notes':
+                self.notes.open()
             elif view == 'usage':
                 self.refresh_usage()
             self.paint()
@@ -723,7 +822,8 @@ class PetWindow(Gtk.ApplicationWindow):
         tasks = self.feed.update(self.sessions, self.settings['completionMinutes'])
         self.badge.set_label(str(len(tasks)))
         self.badge.set_visible(bool(tasks))
-        self._paint_usage_strip()
+        self._sync_toolbar()
+        self._paint_usage()
         keys = [task_key(t) for t in tasks]
         if self.front_key in keys:
             front = keys.index(self.front_key)
@@ -733,8 +833,6 @@ class PetWindow(Gtk.ApplicationWindow):
             self._cards_signature = signature
             self.feed.save()
             self._paint_cards(tasks)
-        if self.panel_view == 'usage':
-            self._paint_usage()
         if self.panel.get_visible():
             self.layout()
 
@@ -785,7 +883,7 @@ class PetWindow(Gtk.ApplicationWindow):
         self._cards_signature = None
         self.paint()
 
-    def _draw_bar(self, _area, ctx, width, height):
+    def _draw_bar(self, area, ctx, width, height):
         """The resting quota bar, interpolated towards the toolbar's shape by self.morph."""
         t = self.morph
         w, h = MINI_W + (width - MINI_W) * t, MINI_H + (height - MINI_H) * t
@@ -800,7 +898,7 @@ class PetWindow(Gtk.ApplicationWindow):
             ctx.arc(rx + radius, y + h - radius, radius, math.pi / 2, math.pi)
             ctx.arc(rx + radius, y + radius, radius, math.pi, 3 * math.pi / 2)
             ctx.close_path()
-        ctx.set_source_rgb(0x24 / 255, 0x20 / 255, 0x22 / 255)
+        Gdk.cairo_set_source_rgba(ctx, area.get_color())
         rounded(x, w)
         ctx.fill()
         value, provider = self.quota_fill
@@ -810,105 +908,55 @@ class PetWindow(Gtk.ApplicationWindow):
             rounded(x, max(2 * radius, w * value / 100))
             ctx.fill()
 
-    def _paint_usage_strip(self):
+    def _paint_usage(self):
+        now = now_ms()
+        groups = available_usage(self.store.usage, self.store.usage_status, now)
         bar = self.settings['usageBar']
-        quota = bar and next((w for w in (self.store.usage.get(bar['provider']) or {}).get('windows', []) if w['label'] == bar['label']), None)
-        valid = quota and (not quota.get('reset') or quota['reset'] > now_ms())
-        value = max(0, min(100, quota['remaining'])) if valid else 0
-        fill = (value, bar['provider'] if bar else None)
+        quota = bar and next((w for w in groups.get(bar['provider'], []) if w['label'] == bar['label']), None)
+        fill = (quota['remaining'], bar['provider']) if quota else (0, None)
         if fill != self.quota_fill:
             self.quota_fill = fill
             self.mini_usage.queue_draw()
-
-    def _paint_usage(self):
-        signature = json.dumps([self.store.usage, self.store.usage_status, self.settings['usageBar']])
-        if signature == getattr(self, '_usage_signature', None):
-            return
-        self._usage_signature = signature
-        while child := self.usage_box.get_first_child():
-            self.usage_box.remove(child)
-        self._reset_labels = []
-        for key, name, css in (('claude', 'Claude', 'claude'), ('codex', 'Codex', 'codex'), ('antigravity', 'AGY', 'agy')):
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['usage-card', css])
-            status = self.store.usage_status.get(key)
-            heading = Gtk.Box()
-            heading.append(Gtk.Label(label=name, xalign=0, hexpand=True, css_classes=['usage-name']))
-            if status in ('refreshing', 'failed'):
-                error = getattr(self, 'usage_errors', {}).get(key)
-                heading.append(Gtk.Label(label='↻' if status == 'refreshing' else '!', css_classes=['usage-indicator'],
-                                         tooltip_text='Refreshing quota' if status == 'refreshing' else (error or 'Refresh failed') + '; showing previous values'))
-            card.append(heading)
-            snapshot = self.store.usage.get(key)
-            if not snapshot:
-                note = 'Loading…' if status == 'refreshing' else (getattr(self, 'usage_errors', {}).get(key) or 'Unavailable')
-                card.append(Gtk.Label(label=note, xalign=0, wrap=True, css_classes=['usage-note']))
-            for window in (snapshot or {}).get('windows', []):
-                expired = window.get('reset') and window['reset'] <= now_ms()
-                selected = self.settings['usageBar'] == {'provider': key, 'label': window['label']}
-                row = Gtk.Box(spacing=4, css_classes=['usage-row'])
-                row.append(Gtk.Label(label=_usage_label(window['label']), xalign=0, hexpand=True))
-                eye = Gtk.Button(child=Gtk.Image.new_from_file(str(ICONS / ('eye-on.svg' if selected else 'eye.svg'))),
-                                 css_classes=['usage-eye'] + (['selected'] if selected else []),
-                                 tooltip_text='Remove from collapsed bar' if selected else 'Show on collapsed bar')
-                eye.set_opacity(1 if selected else 0)
-                eye.connect('clicked', lambda _b, k=key, l=window['label'], on=selected: self.select_usage_bar(k, l, not on))
-                hover = Gtk.EventControllerMotion()
-                hover.connect('enter', lambda *_a, e=eye: e.set_opacity(1))
-                hover.connect('leave', lambda *_a, e=eye, on=selected: e.set_opacity(1 if on else 0))
-                row.add_controller(hover)
-                row.append(eye)
-                row.append(Gtk.Label(label='—' if expired else f"{window['remaining']}%", css_classes=['usage-value'], xalign=1))
-                if window.get('reset'):
-                    row.set_tooltip_text('Resets ' + time.strftime('%a %H:%M', time.localtime(window['reset'] / 1000)))
-                card.append(row)
-                card.append(_quota_meter(USAGE_COLORS[key], 0 if expired else window['remaining'] / 100))
-                if window.get('reset'):
-                    countdown = Gtk.Label(label=reset_countdown(window['reset'], now_ms()), xalign=0, css_classes=['usage-reset'])
-                    self._reset_labels.append((countdown, window['reset']))
-                    card.append(countdown)
-            self.usage_box.append(card)
-
-    def _tick_reset_labels(self):
-        for label, reset in getattr(self, '_reset_labels', []):
-            label.set_label(reset_countdown(reset, now_ms()))
-        return True
+        if self.panel_view == 'usage':
+            self.usage_box.update_limits(groups, bar, now, getattr(self, '_usage_refreshing', False))
 
     def select_usage_bar(self, provider, label, active):
         self.settings['usageBar'] = {'provider': provider, 'label': label} if active else None
         prefs.save(self.settings)
-        self._usage_signature = None
         self.paint()
 
     def refresh_usage(self):
         if getattr(self, '_usage_refreshing', False):
             return
         self._usage_refreshing = True
-        self.usage_errors = getattr(self, 'usage_errors', {})
         readers = {'codex': codex_usage, 'antigravity': agy_usage, 'claude': claude_usage}
-        self.store.usage_status = {k: 'refreshing' for k in readers}
         remaining = [len(readers)]
 
-        def done(provider, usage, error=None):
-            self.usage_errors[provider] = error
-            if usage:
-                self.store.usage[provider] = usage
-            self.store.usage_status[provider] = 'live' if usage else 'failed'
+        def done(provider, usage):
+            # A failed request must not erase a good reading from the API or local logs.
+            valid = recent_usage({provider: usage}, now_ms())
+            self.store.usage.update(valid)
+            self.store.usage_status[provider] = 'live' if valid else 'failed'
             remaining[0] -= 1
             if not remaining[0]:
                 self._usage_refreshing = False
                 try:
-                    (STATE_DIR / 'usage-cache.json').write_text(json.dumps(self.store.usage))
-                except OSError:
+                    cache = json.dumps(recent_usage(self.store.usage, now_ms())).encode()
+                    GLib.file_set_contents_full(str(STATE_DIR / 'usage-cache.json'), cache,
+                                                GLib.FileSetContentsFlags.CONSISTENT, 0o600)
+                except GLib.Error:
                     pass
             self.paint()
             return False
 
         def work(provider, read):
             try:
-                usage, error = read(), None
-            except Exception as failure:
-                usage, error = None, str(failure)
-            GLib.idle_add(done, provider, usage, error)
+                usage = read()
+            except Exception:
+                usage = None
+            GLib.idle_add(done, provider, usage)
+        if self.panel_view == 'usage':
+            self._paint_usage()
         for provider, read in readers.items():
             threading.Thread(target=work, args=(provider, read), daemon=True).start()
 
@@ -1014,11 +1062,14 @@ class PetWindow(Gtk.ApplicationWindow):
         self.run_to(flea['x'] - pw / 2, flea['y'] - ph / 2)
 
     def _collect_flea(self):
+        if not self.fleas:
+            return
+        widget = self.fleas.pop(0)['widget']
+        self.places.pop(widget, None)
+        self.fixed.remove(widget)
         if self.fleas:
-            widget = self.fleas.pop(0)['widget']
-            self.places.pop(widget, None)
-            self.fixed.remove(widget)
-        self._next_flea()
+            return self._next_flea()
+        self.update_sprite()
 
     def clear_fleas(self):
         for flea in self.fleas:
@@ -1036,11 +1087,15 @@ class PetWindow(Gtk.ApplicationWindow):
             return self._collect_flea()
         if abs(dx) > max(1, abs(dy) * .1):
             self.direction = 1 if dx > 0 else -1
-        duration = max(.18, min(15, distance / self.settings['movementSpeed']))
-        began = time.monotonic()
         self.walking = True
-        self.open_panel(None)
+        if not self.settings['pinPanels']:
+            self.open_panel(None)
         self.update_sprite()
+        # Let the player choose the enabled clip and decode its sheet before
+        # starting the movement clock. Queued destinations keep the same gait.
+        sheet = self.sprite.config if self.settings['animations'] else None
+        duration = travel_duration(distance, self.settings['movementSpeed'], sheet, self.sprite.player.name)
+        began = time.monotonic()
 
         def frame():
             progress = min(1, (time.monotonic() - began) / duration)
@@ -1049,7 +1104,6 @@ class PetWindow(Gtk.ApplicationWindow):
             if progress < 1:
                 return True
             self.run, self.walking = None, False
-            self.update_sprite()
             self.save_position()
             self._collect_flea()
             return False
@@ -1086,6 +1140,8 @@ class PetWindow(Gtk.ApplicationWindow):
             if g.x <= x < g.x + g.width and g.y <= y < g.y + g.height and monitor != self._monitor():
                 # The overlay covers one monitor; move it (and the pet) to the cursor's monitor.
                 self.clear_fleas()
+                if self.panel_view == 'terminal' and not self.settings['pinPanels']:
+                    self.open_panel(None)
                 LayerShell.set_monitor(self, monitor)
                 self._pinned_monitor = monitor
                 pw, ph = self.pet_size()
@@ -1098,6 +1154,8 @@ class PetWindow(Gtk.ApplicationWindow):
 
     def reset_position(self):
         self.clear_fleas()
+        if self.panel_view == 'terminal' and not self.settings['pinPanels']:
+            self.open_panel(None)
         width, height = self._area()
         self.move_pet(width - 210, height - 250)
         self.save_position()

@@ -1,4 +1,4 @@
-"""Quota normalization and fresh readers for Codex, AGY and Claude (port of usage.cjs and friends)."""
+"""Read and normalize Codex, AGY and Claude usage."""
 import json
 import math
 import os
@@ -10,6 +10,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+MAX_USAGE_AGE = 30 * 60 * 1000
+
 
 def _ms(stamp):
     try:
@@ -20,6 +22,41 @@ def _ms(stamp):
 
 def _finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def available_usage(usage, statuses, now):
+    """Return usable limits for both the panel and the resting toolbar."""
+    result = {}
+    for provider in ('codex', 'claude', 'antigravity'):
+        snapshot = usage.get(provider)
+        if not isinstance(snapshot, dict):
+            continue
+        stamp = snapshot.get('time')
+        if stamp is not None or statuses.get(provider) in ('cached', 'failed'):
+            if not _finite(stamp) or not 0 <= now - stamp < MAX_USAGE_AGE:
+                continue
+        windows = snapshot.get('windows')
+        if not isinstance(windows, list):
+            continue
+        for window in windows:
+            if not isinstance(window, dict):
+                continue
+            label, amount, reset = window.get('label'), window.get('remaining'), window.get('reset')
+            if not isinstance(label, str) or not label.strip() or not _finite(amount) or not 0 <= amount <= 100:
+                continue
+            if reset is not None and (not _finite(reset) or reset <= now):
+                continue
+            result.setdefault(provider, []).append(window)
+    return result
+
+
+def recent_usage(usage, now):
+    """Keep only timestamped, unexpired limits when sharing the cache between builds."""
+    if not isinstance(usage, dict):
+        return {}
+    groups = available_usage(usage, {}, now)
+    return {key: {'time': usage[key]['time'], 'windows': windows}
+            for key, windows in groups.items() if _finite(usage[key].get('time'))}
 
 
 def _window_label(minutes, fallback):

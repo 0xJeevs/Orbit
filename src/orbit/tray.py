@@ -1,4 +1,4 @@
-"""Tray icon via StatusNotifierItem + com.canonical.dbusmenu (replaces Electron's Tray)."""
+"""Tray icon via StatusNotifierItem and com.canonical.dbusmenu."""
 import os
 
 from gi.repository import Gio, GLib

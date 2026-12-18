@@ -1,31 +1,145 @@
-"""Exercise install/reinstall/uninstall against an isolated HOME, without a live reload."""
-import os,pathlib,runpy,sys,tempfile,unittest
-from unittest.mock import patch
-ROOT=pathlib.Path(__file__).resolve().parents[1]
+"""Test the public installer entry points against a private home and simulated compositor."""
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
 class InstallTest(unittest.TestCase):
- def test_round_trip(self):
-  with tempfile.TemporaryDirectory(prefix='orbit user ') as tmp:
-   home=pathlib.Path(tmp);config=home/'.config/hypr/hyprland.lua';config.parent.mkdir(parents=True);config.write_text('-- existing config\n-- BEGIN Orbit startup\nold()\n-- END Orbit startup\n')
-   apps=home/'.local/share/applications';apps.mkdir(parents=True);(apps/'orbit-agent-pet.desktop').write_text('[Desktop Entry]\n')
-   claude=home/'.claude/settings.json';claude.parent.mkdir();claude.write_text('{"model":"keep"}')
-   env={'HOME':str(home),'XDG_CONFIG_HOME':str(home/'.config'),'XDG_DATA_HOME':str(home/'.local/share'),'XDG_STATE_HOME':str(home/'.local/state')}
-   def run(cmd,**kwargs):
-    import subprocess
-    return subprocess.CompletedProcess(cmd,0,stdout='' if cmd[1]=='configerrors' else 'ok\n',stderr='')
-   sys.path.insert(0,str(ROOT/'scripts'))
-   with patch.dict(os.environ,env),patch('shutil.which',return_value='/bin/tool'),patch('subprocess.run',side_effect=run):
-    sys.modules.pop('integration',None)
-    for _ in range(2):
-     with patch.object(sys,'argv',['install.py','--hooks']):runpy.run_path(str(ROOT/'scripts/install.py'),run_name='__main__')
-    self.assertEqual(config.read_text().count('-- BEGIN Orbit portable'),1)
-    self.assertNotIn('Orbit startup',config.read_text())
-    self.assertIn('hyprland.start',config.read_text())
-    self.assertFalse((apps/'orbit-agent-pet.desktop').exists())
-    self.assertFalse((apps/'orbit.desktop').exists())
-    with patch.object(sys,'argv',['uninstall.py']):runpy.run_path(str(ROOT/'scripts/uninstall.py'),run_name='__main__')
-    self.assertEqual(config.read_text().strip(),'-- existing config')
-    import json
-    self.assertEqual(json.loads(claude.read_text())['model'],'keep')
-    self.assertNotIn('emit.py',claude.read_text())
-   sys.path.remove(str(ROOT/'scripts'));sys.modules.pop('integration',None)
-if __name__=='__main__':unittest.main()
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='orbit user ')
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.config = self.home / 'config/hypr/hyprland.lua'
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text('-- existing config\n')
+        self.data = self.home / 'data'
+        self.app = self.data / 'orbit/app'
+        self.state = self.home / 'state/agent-pet'
+        self.command = self.home / '.local/bin/orbit'
+        self.desktop = self.data / 'applications/foundation.orbit.AgentPet.desktop'
+        self.claude = self.home / '.claude/settings.json'
+        self.agy = self.home / '.gemini/config/hooks.json'
+        fake = self.home / 'hyprctl'
+        fake.write_text("""#!/bin/sh
+case "$1" in
+    eval) echo ok ;;
+    reload) echo reload >> "$HOME/reloads" ;;
+    configerrors) if [ -f "$HOME/reject" ]; then echo 'bad config'; fi ;;
+    *) exit 1 ;;
+esac
+""")
+        fake.chmod(0o755)
+        self.env = dict(os.environ, HOME=str(self.home), PATH=str(self.home) + ':' + os.environ['PATH'],
+                        XDG_CONFIG_HOME=str(self.home / 'config'), XDG_DATA_HOME=str(self.data),
+                        XDG_STATE_HOME=str(self.state.parent), CLAUDE_CONFIG_DIR=str(self.claude.parent))
+        for key in ('LD_PRELOAD', 'PYTHONPATH'):
+            self.env.pop(key, None)
+
+    def run_command(self, *args, fail=False):
+        result = subprocess.run(args, env=self.env, cwd=self.home, text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode != 0, fail, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def install(self, *args, fail=False):
+        return self.run_command(sys.executable, ROOT / 'install.py', '--no-start', *args, fail=fail)
+
+    def test_reinstall_and_uninstall_without_checkout(self):
+        self.install('--check')
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.state.exists())
+        self.assertFalse((self.home / 'reloads').exists())
+        self.state.mkdir(parents=True)
+        notes = self.state / 'quick-notes.json'
+        notes.write_text('my notes')
+        self.install()
+        self.assertTrue(self.command.samefile(self.app / 'start.sh'))
+        self.assertIn('Exec="' + str(self.command) + '"', self.desktop.read_text())
+        if shutil.which('desktop-file-validate'):
+            self.run_command('desktop-file-validate', self.desktop)
+        self.assertIn('hyprland.start', self.config.read_text())
+        self.assertNotIn(str(ROOT), self.config.read_text())
+        self.assertIn(str(self.app / 'scripts/summon.py'), self.config.read_text())
+        self.assertFalse((self.app / 'assets/hornet/original').exists())
+        self.assertTrue((self.app / 'assets/icons/tray.png').is_file())
+        self.assertTrue((self.app / 'assets/icons/ui/terminal-panel.png').is_file())
+        self.assertTrue((self.app / 'src/orbit/settings.css').is_file())
+        self.assertFalse(list(self.app.rglob('*.pyc')))
+        self.assertFalse(list(self.app.rglob('*.cjs')))
+        self.run_command(self.command, '--check')
+        self.install()
+        self.assertEqual((self.home / 'reloads').read_text(), 'reload\n')
+        self.assertEqual(self.config.read_text().count('SUPER + Y'), 1)
+        self.install('--no-autostart')
+        self.install()
+        self.assertNotIn('hyprland.start', self.config.read_text())
+        self.install('--autostart')
+        self.assertIn('hyprland.start', self.config.read_text())
+        self.run_command(self.command, '--uninstall')
+        self.assertEqual(self.config.read_text(), '-- existing config\n')
+        self.assertEqual(notes.read_text(), 'my notes')
+        self.assertFalse(self.command.is_symlink())
+        self.assertFalse(self.desktop.exists())
+        self.assertFalse(self.app.exists())
+        self.assertFalse((self.state / 'install.json').exists())
+        self.run_command(sys.executable, ROOT / 'uninstall.py')
+
+    def test_previous_portable_install_and_agent_hooks_migrate_once(self):
+        old = self.home / 'old checkout'
+        self.state.mkdir(parents=True)
+        legacy = self.state / 'portable-install.json'
+        legacy.write_text(json.dumps(dict(root=str(old), config=str(self.config), hooks=True)))
+        self.config.write_text('-- existing config\n-- BEGIN Orbit portable\nold()\n-- END Orbit portable\n')
+        self.claude.parent.mkdir()
+        other = {'type': 'command', 'command': 'other-command'}
+        previous = {'type': 'command', 'command': shlex.join(['python3', str(old / 'scripts/emit.py'), 'claude', 'done'])}
+        self.claude.write_text(json.dumps({'model': 'keep', 'hooks': {'Stop': [{'hooks': [previous, other]}]}}))
+        self.agy.parent.mkdir(parents=True)
+        self.agy.write_text('{"keep": true}')
+        self.install()
+        self.install('--hooks')
+        self.assertFalse(legacy.exists())
+        self.assertEqual(self.config.read_text().count('-- BEGIN Orbit'), 1)
+        self.assertNotIn('old()', self.config.read_text())
+        self.assertNotIn(str(old), self.claude.read_text())
+        stop = json.loads(self.claude.read_text())['hooks']['Stop']
+        self.assertEqual(len(stop), 2)
+        self.assertEqual(shlex.split(stop[1]['hooks'][0]['command'])[1], str(self.app / 'scripts/emit.py'))
+        self.assertEqual(self.agy.read_text().count('orbit-agent-pet'), 1)
+        self.assertTrue(list(self.config.parent.glob('*.before-orbit-*')))
+        self.run_command(sys.executable, ROOT / 'uninstall.py')
+        self.assertEqual(json.loads(self.claude.read_text()), {'model': 'keep', 'hooks': {'Stop': [{'hooks': [other]}]}})
+        self.assertEqual(json.loads(self.agy.read_text()), {'keep': True})
+
+    def test_rejected_update_restores_config_hooks_and_running_copy(self):
+        self.install()
+        previous = self.config.read_text()
+        sentinel = self.app / 'previous-release'
+        sentinel.touch()
+        (self.home / 'reject').touch()
+        self.assertIn('bad config', self.install('--no-autostart', '--hooks', fail=True))
+        self.assertEqual(self.config.read_text(), previous)
+        self.assertTrue(sentinel.is_file())
+        self.assertTrue(self.command.is_file())
+        self.assertTrue(json.loads((self.state / 'install.json').read_text())['autostart'])
+        self.assertFalse(self.claude.exists())
+        self.assertFalse(self.agy.exists())
+
+    def test_unrelated_command_is_preserved(self):
+        self.command.parent.mkdir(parents=True)
+        self.command.write_text('existing command')
+        self.assertIn('already exists', self.install(fail=True))
+        self.assertEqual(self.command.read_text(), 'existing command')
+        self.assertFalse(self.app.exists())
+        self.assertEqual(self.config.read_text(), '-- existing config\n')
+
+
+if __name__ == '__main__':
+    unittest.main()

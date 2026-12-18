@@ -50,7 +50,7 @@ class OrbitApp(Gtk.Application):
         self._listen()
 
     def do_activate(self):
-        # A second launch toggles visibility, replacing the Electron tray icon.
+        # A second launch toggles visibility.
         if self.window:
             self.toggle(not self.window.get_visible())
             return
@@ -66,6 +66,8 @@ class OrbitApp(Gtk.Application):
 
     def do_shutdown(self):
         if self.window:
+            self.window.close_terminal()
+            self.window.notes.flush()
             self.window.save_position()
             self.window.feed.save()
         try:
@@ -76,6 +78,8 @@ class OrbitApp(Gtk.Application):
 
     def toggle(self, visible):
         if not visible:
+            if self.window.panel_view == 'terminal':
+                self.window.open_panel(None)
             self.window.clear_fleas()
         self.window.set_visible(visible)
 

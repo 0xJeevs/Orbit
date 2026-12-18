@@ -1,80 +1,98 @@
 # Project-Alpha
 
-An animated desktop companion for coding agents on **Linux + Hyprland**. One pet shows Claude Code, Codex CLI, Codex Desktop, and AGY CLI activity, with task cards, a message composer, usage meters, and customizable animation sheets.
-
-## Requirements
-
-- Hyprland with its Lua configuration/runtime API (`hyprctl eval`), tested on **0.56.2**. Older configurations without this API are not supported.
-- Python 3 with PyGObject, GTK 4 and gtk4-layer-shell. Project-Alpha runs as a native Wayland layer-shell overlay; XWayland is not needed.
-- Optional: your logged-in `codex`, `claude`, and/or `agy` CLI on PATH. Kitty is needed to reopen Codex CLI conversations.
-- Codex Desktop integration requires a compatible local IPC bridge; it is experimental and version dependent.
-
-On Arch Linux: `sudo pacman -S python-gobject gtk4 gtk4-layer-shell`. No pip/npm dependencies or API keys are required by Project-Alpha itself.
-
-The previous Electron build is still in `src/main` and `src/renderer` and can be started with `./start.sh` (needs Electron, XWayland, libX11 and libXext); it will be removed once the GTK build has settled.
+**Orbit** is a native GTK 4 desktop companion for coding agents on Linux and Hyprland. One pet shows Claude Code, Codex CLI, Codex Desktop and AGY CLI activity. Customize its toolbar with Quick notes, a Kitty terminal, messages, usage meters and task cards.
 
 ## Install
 
+Run the installer from your own Hyprland session. It needs Hyprland’s Lua API, a Lua configuration file, Python 3.11 or later, PyGObject, Pycairo, GTK 4, gtk4-layer-shell and markdown-it-py. On Arch Linux, install the dependencies with the system package manager.
+
 ```sh
+sudo pacman -S --needed git python python-gobject python-cairo gtk4 gtk4-layer-shell python-markdown-it-py
 git clone https://github.com/Hydra-Official/Project-Alpha.git
 cd Project-Alpha
-python3 install.py --check
 python3 install.py
 ```
 
-Run as your own user, **without sudo**. Keep the checkout at this location: the startup entry points to it. Installation backs up your Lua configuration, adds an Project-Alpha-only floating/pinned rule, the Win+Y summon binding and a Hyprland startup entry, then starts the pet. It adds no application-menu launcher. It uses your HOME and XDG directories. It does not patch any agent application.
+Run only the package manager with sudo. The installer checks dependencies, backs up changed configuration files, registers **Win + Y**, enables autostart and launches Orbit. It installs a private copy in `$XDG_DATA_HOME/orbit/app` (default `~/.local/share/orbit/app`). You can move or remove the checkout after installation.
 
-For a different Lua config path:
+Open **Orbit** in your application menu or run `orbit` to launch it or toggle its visibility. If `~/.local/bin` is outside your PATH, use `~/.local/bin/orbit`. Use `orbit --check` to verify the installed copy.
+
+| Installer option | Effect |
+| --- | --- |
+| `--check` | Verify dependencies and Hyprland without installing. |
+| `--config /path/to/hyprland.lua` | Select a Lua file other than `$XDG_CONFIG_HOME/hypr/hyprland.lua`. |
+| `--no-autostart` | Skip startup at login. Use `--autostart` to enable it again. |
+| `--no-start` | Install without launching the pet now. |
+| `--hooks` | Enable optional passive Claude Code and AGY hooks. |
+
+For the Terminal button and reopening Codex CLI conversations, install Kitty with [Quick Access Terminal](https://sw.kovidgoyal.net/kitty/kittens/quick-access-terminal/) support. On Arch, run `sudo pacman -S --needed kitty`. Put your signed-in `codex`, `claude` or `agy` CLI on PATH for the integrations you use. The Codex Desktop bridge is experimental and version dependent.
+
+### Update
+
+From the checkout, pull the latest changes and rerun the installer. If you removed the checkout, repeat the clone and install steps above. The installer also upgrades checkout-based installations. It keeps the existing configuration path, hooks, settings and notes. Quit any running copy from the tray before updating, or restart it afterwards.
 
 ```sh
-python3 install.py --config "$HOME/.config/hypr/my-config.lua"
+git pull --ff-only
+python3 install.py
 ```
-
-Use `--no-autostart` to omit startup. Existing pets share the same per-user `agent-pet` state directory and single-instance lock, so quit your old Project-Alpha before launching this copy.
 
 ### Agent integrations
 
 Codex activity is read from local session logs. To install passive Claude and AGY task hooks, run `python3 install.py --hooks`, then restart those agents. Hooks are merged with existing configuration and backed up. AGY hook support depends on the CLI version; its terminal message delivery remains experimental. Missing executables and unsupported Desktop versions report errors.
 
-Usage refreshes at startup, when opened, and every five minutes: Codex uses its installed app-server account API; AGY uses its CLI `/usage` command; Claude reads subscription quota using the existing Claude Code sign-in (`CLAUDE_CONFIG_DIR` is supported). Claude requests are cached for one minute and respect rate-limit cooldowns. Authentication must already be configured in each agent. Offline or failed readings are indicated rather than presented as fresh.
+Orbit refreshes usage at startup, when you open the panel and every five minutes. Codex uses its installed app-server account API. Antigravity uses the AGY CLI `/usage` command. Claude reads subscription quota using the existing Claude Code sign-in (`CLAUDE_CONFIG_DIR` is supported). Claude requests are cached for one minute and respect rate-limit cooldowns. Authentication must already be configured in each agent.
 
-Set `Project-Alpha_CODEX_DESKTOP` to your Desktop executable path if it is neither `codex-desktop` nor `chatgpt`. These must also be present in the Hyprland login environment for autostart.
+The **Usage** button stays on the toolbar while enabled. If a refresh fails, Orbit keeps the last reading and its meter until the limit resets or the reading reaches 30 minutes old, whichever comes first. Providers without usable readings stay hidden. You can refresh the panel even when it is empty.
+
+Set `ORBIT_CODEX_DESKTOP` to your Desktop executable path if it is neither `codex-desktop` nor `chatgpt`. These must also be present in the Hyprland login environment for autostart.
 
 ## Use
 
-- Click the pet to open/close its toolbar; drag to move it.
+- Click the pet to toggle the toolbar. Dragging the pet keeps the toolbar open or collapsed as you left it.
+- Open a panel to reveal the small pin at the left end of the toolbar. Click it to keep the panel open when you drag the pet or use **Win + Y**. The pin turns mint and the panel follows the pet. One pin setting covers Quick notes, Usage, Terminal, Message and task notifications. Orbit remembers it across restarts. Click the pin again to unpin.
+- Right-click the pet and choose **Settings → Toolbar**. Use the switches to show or hide buttons and the arrows to change their order. To replace **Quick notes**, turn on **Message** and turn off **Quick notes**. Message opens the conversation picker and composer. Your notes stay saved.
+- Click **Terminal** to open Kitty above or below the toolbar. Orbit applies its colors, padding and rounded background only to the docked terminal. Click inside to type. Clicking **Terminal** again or switching panels hides Kitty while commands keep running. Reopen it on the same monitor to resume that shell. Each monitor has its own session. Run `exit` in the shell to end it.
+- Adjust **Width** and **Height** under **Settings → Toolbar → Terminal size**. Kitty fits the available space above or below the pet. **Reset size** restores 640 × 350 px. New sessions follow the pet live using a local Kitty socket limited to resizing. Sessions started before this feature move once you stop dragging.
+- Click **Quick notes** and start typing. Use **+** to create another note. Click the pencil or press **F2** to rename a note. Press **Enter** to save or **Esc** to cancel. Titles stay separate from the Markdown. Click the title to switch notes. Use the trash button and confirm **Delete** to remove the current note.
+- Drop image files into a note, paste a clipboard image with **Ctrl+V**, or use the image button. **Edit** shows the Markdown references. **Preview** displays the images and appends new ones at the end of the note.
+- Switch between **Edit** and **Preview** to see formatted Markdown, including headings, checklists, links, quotes and code blocks. Write `- [ ] Task` or `- [x] Done` in **Edit**, then click the checkboxes in **Preview** to toggle them. Orbit updates the Markdown, autosaves your notes and remembers the last one you opened.
+- Open **Usage remaining** for current limits and reset times. Claude uses orange, Codex white and Antigravity green. Hover over a countdown for the exact reset time. Hover over a limit or tab to the eye before its percentage. Click the eye to show that limit on the collapsed bar. The selected eye stays visible until you click it again or choose another limit.
 - A random flea appears about every **8–15 minutes** while the pet is visible and not being used. It skips spawning during dragging, open panels, or an existing collection.
-- **Win + Y** drops a flea at the captured cursor position. The pet runs to collect queued fleas in order and stays at the last location when the queue is empty. Dragging, hiding, or resetting the pet clears pending fleas.
-- Chat and notifications are separate views. Select a harness and thread before sending. Enter sends; Shift+Enter inserts a line break.
+- **Win + Y** drops a flea at the captured cursor position. The pet runs to collect queued fleas in order and stays at the last location when the queue is empty. The pet resumes its current activity immediately on arrival. Dragging, hiding, or resetting the pet clears pending fleas.
 - Click a task card to open Project-Alpha’s composer with its harness and exact session selected. Completed/error cards are dismissed after that session loads. The × button dismisses any card. Notification clicks do not focus another application.
-- Completions and errors expire after 10 minutes by default (Settings → Recent tasks). Running/waiting cards disappear after 15 minutes without updates; idle/stale cards are cleared. Dismissal follows that task run, so a later run with the same title can notify again. Hovering the pet does not take keyboard focus.
-- Right-click for Hide, Settings, Reset position or Quit; the tray icon (or running `./start-gtk.sh` again) toggles a hidden pet.
+- Completions and errors expire after 10 minutes by default (Settings → General → Keep recent tasks for). Running/waiting cards disappear after 15 minutes without updates; idle/stale cards are cleared. Dismissal follows that task run, so a later run with the same title can notify again. Hovering the pet does not take keyboard focus.
+- Right-click for Hide, Settings, Reset position or Quit; the tray icon (or running `orbit` again) toggles a hidden pet.
 - The notification button opens a collapsed stack; scroll over it to cycle cards, or choose **Show all**.
 - Win + Y on another monitor moves the pet's overlay to that monitor.
-- Settings → Customize supports body colors, expression, and sprite pets. Upload a sheet for each animation, set frame count and its facing, and adjust each animation's speed independently.
-- Settings → **Movement speed** changes cursor-shortcut travel speed from 150–1800 px/s (default 700). It applies to the next shortcut press and is saved automatically. Sprite FPS is configured separately per animation.
+- **Settings → Appearance** lets you choose a sprite pet or customize the robot. Open **Animations → Sprite sheet** to upload a sheet for the selected state and set its frame count and facing.
+- **Settings → Animations** lets you check the clips to use for each state. Orbit picks one checked clip when a state starts. Leave one checked to always use that clip. The play buttons preview clips without changing your choices. Changes save automatically.
+- Hornet relaxes when idle, plays the Needolin while working and checks a map or waits for a reply when input is needed. Ongoing states loop. Done plays one 1.5-second flourish at the default speed, then returns to idle.
+- **Settings → General → Movement speed** sets the base travel speed from 150–1800 px/s (default 700). In **Animations → Running**, each slider adjusts one clip from 0.10× to 2.00× the base speed. Changes save automatically and apply on the next run. **Reset speeds** restores Hornet’s defaults of 0.40× for Measured stride, 0.80× for Quick run and 1.20× for Sprint. It keeps your checkboxes and playback FPS unchanged.
 - Walking follows your drag direction, while transparent empty space passes clicks through.
 
-The built-in robot needs no assets. The bundled Beatrice sprite uses the upstream MIT license; see `assets/library/SOURCES.md`. Other sprites from the personal development setup are excluded from this distribution.
+The built-in robot needs no assets. Beatrice uses the upstream MIT license. Team Cherry owns the Hornet artwork. See [sprite sources and rebuild instructions](assets/library/SOURCES.md).
 
 ## Data and privacy
 
-Settings, uploaded sprites and hook events stay in `$XDG_STATE_HOME/agent-pet` (default `~/.local/state/agent-pet`). Project-Alpha reads local agent metadata and session logs. Hooks retain task labels and short prompt snippets, which can contain private information. Quota and message operations invoke your authenticated local agent tools; those tools may contact their services. Project-Alpha exposes no remote server.
+Quick notes, settings, uploaded sprites and hook events stay in `$XDG_STATE_HOME/agent-pet` (default `~/.local/state/agent-pet`). Orbit reads local agent metadata and session logs. Hooks retain task labels and short prompt snippets, which can contain private information. Quota and message operations invoke your authenticated local agent tools; those tools may contact their services. Orbit exposes no remote server.
+
+Orbit stores the notebook in `quick-notes.json` in that directory. Older notes keep their previous display names when upgraded. Their contents are preserved. On first use, Orbit imports the old `quick-notes.txt` scratchpad and leaves the original file as a backup. Once a notebook has been saved, the backup is ignored even if you delete every note. Preview renders Markdown locally. HTML stays literal and links display their destination.
+
+Imported images are saved as still PNGs in `images/` beside the notebook. Identical copies share a file, so deleting a note leaves the image files in place. Back up both the notebook and this folder. Preview shows alt text for external images and never fetches URLs.
 
 ## Uninstall
 
-Quit Project-Alpha from its tray, then run `python3 uninstall.py`. It removes only the portable installation's configuration block and hooks. User settings, sprites, task history and backups are retained.
+Quit Orbit from its tray and run `orbit --uninstall`. You can also run `python3 uninstall.py` from the checkout. This removes Orbit’s installed files, launcher, Hyprland block and hooks. Settings, quick notes, sprites, task history and configuration backups stay on disk.
 
 ## Development
 
 ```sh
-node --test tests/*.test.cjs
-python3 -m unittest tests/gtk_logic_test.py
-python3 tests/threads_test.py
-python3 tests/install_test.py
+python3 -m unittest discover -s tests -p '*_test.py'
+python3 tests/ui/notes_gtk.py  # needs a GTK display
+python3 tests/ui/usage_gtk.py  # needs a GTK display
 ```
 
-This is an experimental Hyprland application, tested on Arch Linux. Other Linux distributions and multi-monitor layouts still need broader testing. Windows, macOS, legacy Hyprland and other compositors are not supported.
+This is an experimental Hyprland application, tested on Arch Linux. The installer was also tested with Hyprland 0.57.2. Other Linux distributions and multi-monitor layouts still need broader testing. Windows, macOS, legacy Hyprland and other compositors are not supported.
 
 ## Repository layout
 

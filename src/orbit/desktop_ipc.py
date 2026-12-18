@@ -1,4 +1,4 @@
-"""Codex Desktop IPC bridge (port of desktop-ipc.cjs and desktop-route.cjs). Blocking; call from a worker thread."""
+"""Codex Desktop IPC bridge. Call blocking operations from a worker thread."""
 import json
 import os
 import re

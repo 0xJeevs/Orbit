@@ -1,4 +1,4 @@
-"""Thread discovery and message dispatch to agent CLIs (port of main.cjs start-task)."""
+"""Thread discovery and message dispatch to agent CLIs."""
 import json
 import os
 import re

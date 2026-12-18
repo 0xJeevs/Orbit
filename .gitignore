@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+node_modules/
+# Optional source archive for the sprite rebuild tools. Runtime sheets stay tracked.
+/assets/hornet/original/

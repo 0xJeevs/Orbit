@@ -1,4 +1,4 @@
-"""Collects agent activity from Codex session logs and hook events (port of activity.cjs)."""
+"""Collect agent activity from Codex session logs and hook events."""
 import json
 import os
 import subprocess

@@ -1,0 +1,62 @@
+window.orbit-settings, .orbit-settings headerbar {
+  color: #f2f4f7; background: #14171f; font-family: "Inter", "Noto Sans", sans-serif;
+  font-size: 14px;
+}
+.orbit-settings headerbar { padding: 6px 12px; border-bottom: 1px solid #2b303d; box-shadow: none; }
+.orbit-settings .brand { font-size: 17px; font-weight: 700; margin-left: 3px; }
+.orbit-settings .save-status { color: #90cbbb; font-size: 12px; margin-right: 12px; }
+.orbit-settings .page { padding: 22px 28px; }
+.orbit-settings .title { font-size: 25px; font-weight: 750; letter-spacing: -0.6px; }
+.orbit-settings .subtitle, .orbit-settings .muted { color: #a5afc2; font-size: 13px; }
+.orbit-settings .muted { font-size: 12px; }
+.orbit-settings .section-label { color: #a5afc2; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+.orbit-settings .panel { background: #1e222d; border-radius: 15px; border: 1px solid #303543; }
+.orbit-settings button, .orbit-settings entry, .orbit-settings spinbutton {
+  background: #2b3140; border: 1px solid #394152; color: #f0f3fa; border-radius: 9px;
+  box-shadow: none; text-shadow: none; font-size: 13px; min-height: 26px;
+}
+.orbit-settings button { padding: 4px 12px; font-weight: 600; }
+.orbit-settings button:hover { background: #384156; }
+.orbit-settings button:disabled, .orbit-settings spinbutton:disabled { opacity: .48; }
+.orbit-settings spinbutton button, .orbit-settings windowcontrols button { border: none; background: none; padding: 3px 6px; }
+.orbit-settings spinbutton button:hover, .orbit-settings windowcontrols button:hover { background: #444c60; }
+.orbit-settings spinbutton text { min-width: 38px; padding: 0 8px; }
+.orbit-settings .tabs { padding: 3px; border-radius: 11px; background: #0e1118; }
+.orbit-settings .tabs button, .orbit-settings .state-button, .orbit-settings .play, .orbit-settings .link-button {
+  background: transparent; border: none; color: #b7bfce;
+}
+.orbit-settings .tabs button { padding: 4px 12px; }
+.orbit-settings .tabs button:hover, .orbit-settings .state-button:hover, .orbit-settings .play:hover { background: #303745; }
+.orbit-settings .tabs button:checked { color: #131e1d; background: #a0e5d0; }
+.orbit-settings .setting-row { padding: 12px 18px; min-height: 32px; }
+.orbit-settings .setting-row + .setting-row, .orbit-settings .advanced, .orbit-settings .clip-row + .clip-row { border-top: 1px solid #303543; }
+.orbit-settings .states { padding: 9px; }
+.orbit-settings .states .section-label { margin: 8px 12px 11px; }
+.orbit-settings .state-button { min-height: 36px; padding: 4px 12px; font-size: 14px; }
+.orbit-settings .count { font-size: 12px; font-weight: 500; color: #939fb6; font-feature-settings: "tnum"; }
+.orbit-settings .state-button:checked, .orbit-settings .play.playing { color: #a1edd6; background: #26433f; }
+.orbit-settings .state-button:checked .count { color: #a1edd6; }
+.orbit-settings .stage { border-radius: 15px; background: #283050 url("../../assets/icons/ui/dusk.svg") center / cover no-repeat; }
+.orbit-settings .stage-caption { background: #0d1323d9; border-radius: 8px; padding: 5px 9px; margin: 10px; font-size: 12px; font-weight: 600; color: #f5f7ff; }
+.orbit-settings .clip-title { padding: 6px 16px 2px; }
+.orbit-settings .link-button { color: #a0e5d0; padding: 0 3px; font-size: 12px; min-height: 24px; }
+.orbit-settings .clip-row { padding: 5px 15px; }
+.orbit-settings .clip-row scale { min-width: 80px; padding: 6px; }
+.orbit-settings .speed-value { min-width: 125px; color: #a6e6d3; font-size: 12px; font-feature-settings: "tnum"; }
+.orbit-settings .speed-footer { border-top: 1px solid #303543; padding-bottom: 6px; }
+.orbit-settings .link-button:disabled { opacity: .5; }
+.orbit-settings .play { padding: 2px 9px; min-width: 20px; }
+.orbit-settings .clip-row checkbutton { color: #e7ebf3; padding: 4px 0; }
+.orbit-settings check { margin-right: 10px; background: #141923; border: 1px solid #656c7d; border-radius: 5px; min-width: 17px; min-height: 17px; }
+.orbit-settings check:checked, .orbit-settings switch:checked, .orbit-settings scale highlight { background: #9be3ce; color: #142925; border-color: #9be3ce; }
+.orbit-settings scale value { color: #a6e6d3; min-width: 68px; font-size: 13px; }
+.orbit-settings .advanced { padding: 11px 18px; color: #b5bfd1; font-size: 13px; }
+.orbit-settings .advanced .setting-row { padding: 8px 0; }
+.orbit-settings .error { color: #ff9a9a; font-size: 12px; }
+.orbit-settings dropdown popover contents { background: #252b39; color: #f2f4f7; }
+
+.orbit-settings .toolbar-preview { background: #242022; border-radius: 12px; padding: 10px 6px; }
+.orbit-settings .toolbar-preview image { min-width: 40px; -gtk-icon-size: 19px; }
+.orbit-settings .setting-row > image { -gtk-icon-size: 19px; }
+.orbit-settings .setting-row switch image { font-size: 12px; }
+.orbit-settings .terminal-size .setting-row { padding: 6px 18px; }

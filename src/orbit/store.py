@@ -1,4 +1,4 @@
-"""Session store and Codex log event parsing (port of store.cjs)."""
+"""Session store and Codex log event parsing."""
 import os
 import re
 import time

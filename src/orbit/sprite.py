@@ -1,5 +1,6 @@
 """Sprite-sheet pet widget drawn with Cairo."""
 import math
+import random
 import time
 
 import cairo
@@ -13,6 +14,7 @@ from .settings import sheet_path  # noqa: E402
 
 BOX_W, BOX_H = 150, 129
 _frames_cache = {}
+_ALPHA_MASK = bytes(int(a > 8) for a in range(256))
 
 
 def _frames(config):
@@ -32,17 +34,56 @@ def _frames(config):
         Gdk.cairo_set_source_pixbuf(ctx, sub, 0, 0)
         ctx.paint()
         surface.flush()
-        data, stride = surface.get_data(), surface.get_stride()
+        data, stride = bytes(surface.get_data()), surface.get_stride()
         for y in range(fh):
-            alpha = bytes(data[y * stride + 3:y * stride + fw * 4:4])
-            if max(alpha) > 8:
+            mask = data[y * stride + 3:y * stride + fw * 4:4].translate(_ALPHA_MASK)
+            first = mask.find(b'\x01')
+            if first >= 0:
                 top, bottom = min(top, y), max(bottom, y + 1)
-                opaque = [x for x, a in enumerate(alpha) if a > 8]
-                left, right = min(left, opaque[0]), max(right, opaque[-1] + 1)
+                left, right = min(left, first), max(right, mask.rfind(b'\x01') + 1)
         surfaces.append(surface)
     result = (surfaces, fw, fh, 0 if top == fh else top, bottom or fh, 0 if left == fw else left, right or fw)
     _frames_cache[key] = result
     return result
+
+
+class ClipPlayer:
+    """Shuffle complete clips, keeping each sheet's place across state changes."""
+
+    def __init__(self):
+        self.bags = {}
+        self.name = None
+
+    def start(self, config, keep=False):
+        clips = config['clips']
+        choices = [name for name in clips if name in config.get('enabledClips', clips)] or list(clips)
+        if keep and self.name in choices:
+            self.sequence = clips[self.name]
+            return
+        key = (config['sheet'], tuple(choices))
+        bag, last = self.bags.get(key, ([], None))
+        if not bag:
+            bag = choices
+            random.shuffle(bag)
+            if len(bag) > 1 and bag[-1] == last:
+                bag[0], bag[-1] = bag[-1], bag[0]
+        self.name = bag.pop()
+        self.bags[key] = bag, self.name
+        self.sequence = clips[self.name]
+
+    def frame(self, tick, once=False):
+        index = min(tick, len(self.sequence) - 1) if once else tick % len(self.sequence)
+        return self.sequence[index]
+
+
+def gait_speed(sheet, clip_name):
+    return sheet.get('speedOverrides', {}).get(clip_name, sheet.get('speedMultipliers', {}).get(clip_name, 1))
+
+
+def travel_duration(distance, base_speed, sheet=None, clip_name=None):
+    """Travel time in seconds for the selected gait, including short trips."""
+    factor = gait_speed(sheet or {}, clip_name)
+    return min(15, max(.18, distance / base_speed) / factor)
 
 
 class SpriteView(Gtk.DrawingArea):
@@ -50,6 +91,7 @@ class SpriteView(Gtk.DrawingArea):
         super().__init__()
         self.config, self.animate, self.flip, self.scale = None, True, False, 1.0
         self.robot = None
+        self.player = ClipPlayer()
         self.started = time.monotonic()
         self.loaded = None
         self._tick = None
@@ -65,22 +107,39 @@ class SpriteView(Gtk.DrawingArea):
         self.robot = robot
         self.set_sprite(None, animate)
 
-    def set_sprite(self, config, animate=True, flip=False):
+    def set_sprite(self, config, animate=True, flip=False, once=False, on_finished=None):
         if config:
             self.robot = None
-        if config != self.config:
-            self.config, self.started = config, time.monotonic()
+        if config != self.config or animate != self.animate:
+            keep = bool(self.config and config and self.config.get('clips') and
+                        self.config['sheet'] == config['sheet'] and self.config.get('event') == config.get('event'))
+            self.config = config.copy() if config else None
             try:
                 self.loaded = _frames(config) if config else None
             except GLib.Error:
                 self.loaded = None
-        self.animate, self.flip = animate, flip
+            if config and config.get('clips'):
+                self.player.start(config, keep)
+            self.started = time.monotonic()
+        self.animate, self.flip, self.once = animate, flip, once
+        self.on_finished = on_finished
         if self.animate and (self.loaded or self.robot) and not self._tick:
-            self._tick = self.add_tick_callback(lambda *_: self.queue_draw() or True)
+            self._tick = self.add_tick_callback(self._advance)
         elif not self.animate and self._tick:
             self.remove_tick_callback(self._tick)
             self._tick = None
         self.queue_draw()
+
+    def _advance(self, *_):
+        # Start counting after the sheet has loaded. Only the chosen clip
+        # determines the duration, even if the sheet contains other variants.
+        if self.once and self.on_finished and self.loaded:
+            ticks = len(self.player.sequence) if self.config.get('clips') else len(self.loaded[0])
+            if (time.monotonic() - self.started) * self.config['fps'] >= ticks:
+                finish, self.on_finished = self.on_finished, None
+                finish()
+        self.queue_draw()
+        return True
 
     def visible_bounds(self):
         """Opaque vertical extent of the sprite inside the widget, in widget pixels."""
@@ -112,7 +171,8 @@ class SpriteView(Gtk.DrawingArea):
         if not self.loaded:
             return
         surfaces, fw, fh = self.loaded[:3]
-        frame = int((time.monotonic() - self.started) * self.config['fps']) % len(surfaces) if self.animate else 0
+        tick = int((time.monotonic() - self.started) * self.config['fps']) if self.animate else 0
+        frame = self.player.frame(tick, self.once) if self.config.get('clips') else tick % len(surfaces)
         ratio = min(width / fw, height / fh)
         dw, dh = fw * ratio, fh * ratio
         ctx.translate((width - dw) / 2 + float(self.config.get('offsetX') or 0) * ratio, (height - dh) / 2)

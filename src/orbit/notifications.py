@@ -1,4 +1,4 @@
-"""Task notification lifecycle (port of notifications.js)."""
+"""Track task notifications and dismissals."""
 import json
 import time
 
