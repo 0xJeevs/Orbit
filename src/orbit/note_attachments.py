@@ -11,6 +11,7 @@ class NoteAttachments:
     def __init__(self, panel):
         self.panel = panel
         self.error_timer = None
+        self.choosing = False
         for view in (panel.editor, panel.preview):
             drop = Gtk.DropTarget(actions=Gdk.DragAction.COPY)
             drop.set_gtypes([Gdk.FileList, Gdk.Texture, Gio.File])
@@ -87,7 +88,7 @@ class NoteAttachments:
         return True
 
     def choose(self):
-        if not self._allowed():
+        if self.choosing or not self._allowed():
             return
         target = self._target()
         dialog = Gtk.FileDialog(title='Add images')
@@ -99,12 +100,18 @@ class NoteAttachments:
         dialog.set_filters(filters)
 
         def selected(picker, result):
+            self.choosing = False
             try:
                 files = list(picker.open_multiple_finish(result))
-            except GLib.Error:
-                files = []
+            except GLib.Error as error:
+                self._insert(target, [], error.matches(Gtk.DialogError.quark(), Gtk.DialogError.FAILED))
+                return
             self._receive(files, target)
-        dialog.open_multiple(self.panel.get_root(), None, selected)
+
+        # The portal can only export a regular Wayland toplevel as a parent.
+        # Exporting Orbit's layer surface disconnects the app on Hyprland.
+        self.choosing = True
+        dialog.open_multiple(None, None, selected)
 
     def _receive(self, value, target):
         if isinstance(value, Gdk.FileList):

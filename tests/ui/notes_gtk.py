@@ -4,12 +4,13 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'src'))
 from orbit.notes import Gdk, GLib, NotesPanel  # noqa: E402
 from orbit.note_images import import_image, thumbnail  # noqa: E402
 from orbit.paths import ROOT  # noqa: E402
-from gi.repository import Gio  # noqa: E402
+from gi.repository import Gio, Gtk  # noqa: E402
 
 
 class QuickNotesTest(unittest.TestCase):
@@ -24,6 +25,41 @@ class QuickNotesTest(unittest.TestCase):
         panel.open()
         return panel
 
+    def wait_for_import(self, panel):
+        loop = GLib.MainLoop()
+        timer = GLib.timeout_add(3000, loop.quit)
+        handler = panel.buffer.connect('changed', lambda *_: loop.quit())
+        loop.run()
+        panel.buffer.disconnect(handler)
+        self.assertIn('![Image](images/', panel.book['notes'][0]['text'])
+        GLib.source_remove(timer)
+
+    def test_image_picker_never_exports_the_overlay_and_can_reopen_after_cancel(self):
+        panel = self.panel()
+        window = Gtk.Window(child=panel)
+        self.addCleanup(window.destroy)
+        panel.buffer.set_text('Draft')
+        panel.flush()
+        with mock.patch.object(Gtk.FileDialog, 'open_multiple') as show:
+            panel.attach.emit('clicked')
+            panel.attach.emit('clicked')
+            show.assert_called_once_with(None, None, mock.ANY)
+            picker = mock.Mock()
+            picker.open_multiple_finish.side_effect = GLib.Error.new_literal(
+                Gtk.DialogError.quark(), 'Dismissed', Gtk.DialogError.DISMISSED)
+            show.call_args.args[2](picker, None)
+            self.assertEqual(panel.book['notes'][0]['text'], 'Draft')
+            self.assertFalse(panel.image_error.get_visible())
+
+            panel.attach.emit('clicked')
+            self.assertEqual(show.call_count, 2)
+            source = Gio.File.new_for_path(str(ROOT / 'assets/icons/tray.png'))
+            picker.open_multiple_finish.side_effect = None
+            picker.open_multiple_finish.return_value = [source]
+            show.call_args.args[2](picker, None)
+            self.wait_for_import(panel)
+        panel.close()
+
     def test_drop_images_and_preview_saved_copies_after_a_task(self):
         panel = self.panel()
         panel.buffer.set_text('- [ ] Check image')
@@ -31,13 +67,9 @@ class QuickNotesTest(unittest.TestCase):
         source = Gio.File.new_for_path(str(ROOT / 'assets/icons/tray.png'))
         files = Gdk.FileList.new_from_list([source, source])
         self.assertTrue(panel.attachments._drop(None, files, 0, 0, panel.preview))
-        loop = GLib.MainLoop()
-        timer = GLib.timeout_add(3000, loop.quit)
-        panel.buffer.connect('changed', lambda *_: loop.quit())
-        loop.run()
+        self.wait_for_import(panel)
         panel.close()
         self.assertEqual(panel.book['notes'][0]['text'].count('![Image](images/'), 2)
-        GLib.source_remove(timer)
         images = list((self.path.parent / 'images').iterdir())
         self.assertEqual(len(images), 1)
         self.assertEqual(images[0].stat().st_mode & 0o777, 0o600)
