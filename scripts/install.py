@@ -32,7 +32,16 @@ for pet in settings.bundled_pets():
             sys.exit(f'Missing sprite sheet {path}')
 """], cwd=ROOT, env={**os.environ, 'LD_PRELOAD': 'libgtk4-layer-shell.so.0',
                       'PYTHONPATH': str(ROOT / 'src'), 'PYTHONSAFEPATH': '1'}, capture_output=True, text=True)
-    if probe.returncode or 'cannot be preloaded' in probe.stderr:
+    # The loader can ignore a missing preload and still exit successfully.
+    preload_failed = 'libgtk4-layer-shell.so.0' in probe.stderr and 'cannot be preloaded' in probe.stderr
+    if preload_failed or 'Namespace Gtk4LayerShell not available' in probe.stderr:
+        raise RuntimeError(
+            'GTK4 Layer Shell is missing or could not load. Orbit needs libgtk4-layer-shell.so.0 '
+            'and Gtk4LayerShell-1.0.typelib.\n'
+            'On Arch Linux, install or reinstall both with sudo pacman -S gtk4-layer-shell\n'
+            'Then run python3 install.py --check as your normal user.'
+        )
+    if probe.returncode:
         raise RuntimeError('Check Python, PyGObject, Pycairo, GTK 4, gtk4-layer-shell and markdown-it-py.\n'
                            + probe.stderr.strip())
     probe = subprocess.run(['hyprctl', 'eval', 'assert(type(hl.window_rule)=="function")'],

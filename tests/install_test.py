@@ -51,6 +51,22 @@ esac
     def install(self, *args, fail=False):
         return self.run_command(sys.executable, ROOT / 'install.py', '--no-start', *args, fail=fail)
 
+    def test_layer_shell_errors_name_the_arch_package_before_writing_files(self):
+        # The dependency probe uses python3 from PATH. Keep the host libraries intact.
+        python = self.home / 'python3'
+        for message, code in [
+            ("ERROR: ld.so: object 'libgtk4-layer-shell.so.0' from LD_PRELOAD cannot be preloaded", 0),
+            ('ValueError: Namespace Gtk4LayerShell not available', 1),
+        ]:
+            with self.subTest(message=message):
+                python.write_text(f'#!/bin/sh\necho {shlex.quote(message)} >&2\nexit {code}\n')
+                python.chmod(0o755)
+                result = self.install(fail=True)
+                self.assertIn('sudo pacman -S gtk4-layer-shell', result)
+                self.assertNotIn('Traceback', result)
+                self.assertEqual(self.config.read_text(), '-- existing config\n')
+                self.assertFalse(self.app.exists())
+
     def test_reinstall_and_uninstall_without_checkout(self):
         self.install('--check')
         self.assertFalse(self.data.exists())

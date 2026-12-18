@@ -17,6 +17,8 @@ Run only the package manager with sudo. The installer checks dependencies, backs
 
 Open **Orbit** in your application menu or run `orbit` to launch it or toggle its visibility. If `~/.local/bin` is outside your PATH, use `~/.local/bin/orbit`. Use `orbit --check` to verify the installed copy.
 
+If the installer reports a missing `libgtk4-layer-shell.so.0` or `Gtk4LayerShell` namespace on Arch, run `sudo pacman -S gtk4-layer-shell` even if the package is already installed. [Arch’s gtk4-layer-shell package](https://archlinux.org/packages/extra/x86_64/gtk4-layer-shell/files/) provides both the shared library and the Python introspection data. Retry `python3 install.py --check` and then `python3 install.py` as your normal user.
+
 | Installer option | Effect |
 | --- | --- |
 | `--check` | Verify dependencies and Hyprland without installing. |
