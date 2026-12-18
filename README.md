@@ -65,7 +65,7 @@ Set `ORBIT_CODEX_DESKTOP` to your Desktop executable path if it is neither `code
 - **Win + Y** drops a flea at the captured cursor position. The pet runs to collect queued fleas in order and stays at the last location when the queue is empty. The pet resumes its current activity immediately on arrival. Dragging, hiding, or resetting the pet clears pending fleas.
 - Click a task card to open Project-Alpha’s composer with its harness and exact session selected. Completed/error cards are dismissed after that session loads. The × button dismisses any card. Notification clicks do not focus another application.
 - Completions and errors expire after 10 minutes by default (Settings → General → Keep recent tasks for). Running/waiting cards disappear after 15 minutes without updates; idle/stale cards are cleared. Dismissal follows that task run, so a later run with the same title can notify again. Hovering the pet does not take keyboard focus.
-- Right-click for Hide, Settings, Reset position or Quit; the tray icon (or running `orbit` again) toggles a hidden pet.
+- Right-click the pet for **Hide**, **Settings** or **Quit Orbit**. To reset its position, open **Settings → General → Reset position**. Click the tray icon or run `orbit` again to toggle visibility.
 - The notification button opens a collapsed stack; scroll over it to cycle cards, or choose **Show all**.
 - Win + Y on another monitor moves the pet's overlay to that monitor.
 - **Settings → Appearance** lets you choose a sprite pet or customize the robot. Open **Animations → Sprite sheet** to upload a sheet for the selected state and set its frame count and facing.

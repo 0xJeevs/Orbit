@@ -578,7 +578,7 @@ class PetWindow(Gtk.ApplicationWindow):
 
     def _context_menu(self, gesture, _n, x, y):
         menu = Gio.Menu()
-        for label, action in (('Hide', 'app.hide'), ('Settings', 'app.settings'), ('Reset position', 'app.reset-position'), ('Quit Orbit', 'app.quit')):
+        for label, action in (('Hide', 'app.hide'), ('Settings', 'app.settings'), ('Quit Orbit', 'app.quit')):
             menu.append(label, action)
         popover = Gtk.PopoverMenu.new_from_model(menu)
         popover.set_parent(self.sprite)
