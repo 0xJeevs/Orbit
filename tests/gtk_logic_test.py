@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import runpy
 import sys
 import tempfile
 import unittest
@@ -176,6 +177,63 @@ class UsageTest(unittest.TestCase):
         self.assertIsNone(normalize_agy({'time': 1, 'quota': {'q': {'remaining_fraction': 2}}}))
         claude = normalize_claude({'five_hour': {'utilization': 12.4, 'resets_at': '2027-01-01T00:00:00Z'}}, 1)
         self.assertEqual(claude['windows'][0], {'label': 'Session', 'remaining': 88, 'reset': 1798761600000})
+
+
+class TerminalFontTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name))
+        self.font = pathlib.Path(tmp.name) / 'agent-pet/terminal-font-size'
+        self.window = mock.Mock(os_window_id=1)
+
+    def start_dock(self, default=12.5):
+        # Kitty executes each watcher as a standalone script once per process.
+        cmd = kitty_command('orbit-kitty-test', 'test', {})
+        path = next(arg.split(' ', 1)[1] for arg in cmd if arg.startswith('kitty_override=watcher '))
+        self.size = default
+        api = mock.Mock()
+        api.os_window_font_size.side_effect = lambda window_id: self.size
+        api.get_options.return_value.font_size = default
+        config = mock.Mock()
+        config.atomic_save.side_effect = lambda data, path: pathlib.Path(path).write_bytes(data)
+        self.boss = mock.Mock()
+        self.boss.change_font_size.side_effect = lambda all_windows, op, size: setattr(self, 'size', size)
+        with mock.patch.dict(sys.modules, {'kitty.fast_data_types': api, 'kitty.config': config}):
+            self.watcher = runpy.run_path(path)
+        self.watcher['on_resize'](self.boss, self.window, {})
+
+    def test_zoom_survives_new_shell_and_reset_returns_to_kitty_default(self):
+        self.start_dock()
+        self.assertFalse(self.font.exists())
+        self.size = 14.5
+        self.watcher['on_resize'](self.boss, self.window, {})
+        self.start_dock()
+        self.assertEqual(self.size, 14.5)
+        self.size = 12.5
+        self.watcher['on_resize'](self.boss, self.window, {})
+        self.assertFalse(self.font.exists())
+        self.start_dock(default=11)
+        self.assertEqual(self.size, 11)
+
+    def test_close_catches_small_zoom_and_unchanged_dock_preserves_another_monitors_choice(self):
+        self.start_dock()
+        self.size = 12.51
+        self.watcher['on_close'](self.boss, self.window, {})
+        self.start_dock()
+        self.assertEqual(self.size, 12.51)
+        self.font.write_text('10')
+        self.watcher['on_resize'](self.boss, self.window, {})
+        self.watcher['on_close'](self.boss, self.window, {})
+        self.assertEqual(self.font.read_text(), '10')
+
+    def test_invalid_zoom_keeps_kitty_default(self):
+        self.font.parent.mkdir()
+        for invalid in ('', 'broken', 'NaN', 'inf', '-1', '999999'):
+            with self.subTest(invalid=invalid):
+                self.font.write_text(invalid)
+                self.start_dock()
+                self.boss.change_font_size.assert_not_called()
 
 
 class TerminalTest(unittest.TestCase):

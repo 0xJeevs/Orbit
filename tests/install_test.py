@@ -90,6 +90,7 @@ esac
         self.assertFalse((self.state / 'sprites/flea').exists())
         self.assertTrue((self.app / 'assets/icons/tray.png').is_file())
         self.assertTrue((self.app / 'assets/icons/ui/terminal-panel.png').is_file())
+        self.assertTrue((self.app / 'src/orbit/kitty_font.py').is_file())
         self.assertTrue((self.app / 'src/orbit/settings.css').is_file())
         self.assertFalse(list(self.app.rglob('*.pyc')))
         self.assertFalse(list(self.app.rglob('*.cjs')))

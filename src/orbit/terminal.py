@@ -30,21 +30,22 @@ ANSI_COLORS = (
 
 
 def kitty_command(namespace, output, margins, endpoint=None):
-    theme = {**KITTY_THEME, **{f'color{i}': color for i, color in enumerate(ANSI_COLORS)}}
+    overrides = {**KITTY_THEME, **{f'color{i}': color for i, color in enumerate(ANSI_COLORS)}}
+    overrides['watcher'] = Path(__file__).resolve().with_name('kitty_font.py')
     if PANEL.is_file():
-        theme['background_image'] = str(PANEL)
+        overrides['background_image'] = str(PANEL)
     options = {'app_id': namespace, 'output_name': output, 'edge': 'center',
                'layer': 'overlay', 'focus_policy': 'on-demand', 'hide_on_focus_loss': 'no',
-               'background_opacity': '0' if 'background_image' in theme else '1', **margins}
+               'background_opacity': '0' if 'background_image' in overrides else '1', **margins}
     command = ['kitten', 'quick-access-terminal', '--detach', '--instance-group', namespace, '--config', 'NONE']
     if endpoint:
         command.extend(['--listen-on', 'unix:' + str(endpoint)])
-        theme['allow_remote_control'] = 'password'
-        theme['remote_control_password'] = '"" resize-os-window'
+        overrides['allow_remote_control'] = 'password'
+        overrides['remote_control_password'] = '"" resize-os-window'
     for name, value in options.items():
         command.extend(['-o', f'{name}={value}'])
-    # Scope overrides to this instance so normal Kitty windows keep their own theme.
-    for name, value in theme.items():
+    # Keep Orbit's theme and zoom preferences local to its quick-access instance.
+    for name, value in overrides.items():
         command.extend(['-o', f'kitty_override={name} {value}'])
     return command
 
