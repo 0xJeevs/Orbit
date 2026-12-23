@@ -33,7 +33,11 @@ def open_threads(provider, store):
 
 def _codex_thread_in_terminal(thread):
     """True when a codex process attached to a tty is already running this thread."""
-    for pid in filter(str.isdigit, os.listdir('/proc')):
+    try:
+        processes = os.listdir('/proc')
+    except OSError:
+        return False
+    for pid in filter(str.isdigit, processes):
         try:
             if Path(f'/proc/{pid}/comm').read_text().strip() != 'codex':
                 continue

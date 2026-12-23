@@ -15,11 +15,11 @@ def main():
     if not record:
         print('No Orbit installation found.')
         return
-    config = Path(record['config'])
+    config = Path(record['config']) if record.get('config') else None
     edits = hook_edits(record, False) if record.get('hooks') else {}
-    if config.is_file():
+    if config and config.is_file():
         edits[config] = remove_block(config.read_text())
-    deploy(None, edits, {config})
+    deploy(None, edits, {config} if config else set())
     print('Orbit removed. Your settings, notes, sprites, activity and backups are preserved.')
 
 

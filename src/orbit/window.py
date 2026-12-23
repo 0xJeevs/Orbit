@@ -1,8 +1,4 @@
-"""The pet overlay: one transparent gtk4-layer-shell surface covering a monitor.
-
-Only the visible controls accept input; the rest of the surface has an empty
-input region, so clicks fall through to the windows underneath.
-"""
+"""Orbit companion in a regular GTK window or a Hyprland layer surface."""
 import json
 import os
 import math
@@ -17,11 +13,10 @@ import gi
 
 gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
-gi.require_version('Gtk4LayerShell', '1.0')
 gi.require_version('Gsk', '4.0')
 gi.require_version('GdkPixbuf', '2.0')
 gi.require_version('Graphene', '1.0')
-from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Gtk4LayerShell as LayerShell, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 from . import settings as prefs  # noqa: E402
 from .activity import Activity  # noqa: E402
@@ -34,6 +29,11 @@ from .store import Store, now_ms  # noqa: E402
 from .tasks import open_threads, start_task  # noqa: E402
 from .usage import agy_usage, available_usage, claude_usage, codex_usage, recent_usage  # noqa: E402
 from .usage_panel import USAGE_COLORS, UsagePanel  # noqa: E402
+
+LayerShell = None
+if os.environ.get('ORBIT_MODE') == 'hyprland':
+    gi.require_version('Gtk4LayerShell', '1.0')
+    from gi.repository import Gtk4LayerShell as LayerShell
 
 NAMES = {'claude': 'Claude Code', 'codex-cli': 'Codex CLI', 'codex-desktop': 'Codex Desktop', 'antigravity': 'AGY CLI'}
 # Convert pixel sizes to logical units on fractionally scaled monitors.
@@ -105,19 +105,42 @@ class PetWindow(Gtk.ApplicationWindow):
         self.last_completion, self.celebrating = None, False
         self.selected_thread, self.threads = '', []
 
-        LayerShell.init_for_window(self)
-        LayerShell.set_namespace(self, 'orbit')
-        LayerShell.set_layer(self, LayerShell.Layer.OVERLAY)
-        for edge in (LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM, LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT):
-            LayerShell.set_anchor(self, edge, True)
-        LayerShell.set_exclusive_zone(self, -1)
-        # No keyboard focus by default, only panels with text input ask for it.
-        LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.NONE)
+        self.overlay_mode = bool(LayerShell and LayerShell.is_supported())
+        if self.overlay_mode:
+            LayerShell.init_for_window(self)
+            LayerShell.set_namespace(self, 'orbit')
+            LayerShell.set_layer(self, LayerShell.Layer.OVERLAY)
+            for edge in (LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM, LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT):
+                LayerShell.set_anchor(self, edge, True)
+            LayerShell.set_exclusive_zone(self, -1)
+            # No keyboard focus by default, only panels with text input ask for it.
+            LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.NONE)
+        else:
+            self.set_default_size(560, 680)
+            self.set_size_request(400, 460)
+            self.add_css_class('windowed')
+            header = Gtk.HeaderBar()
+            header.pack_end(Gtk.Button(label='Settings', action_name='app.settings'))
+            self.set_titlebar(header)
+            self.connect('close-request', lambda *_: app.quit() or True)
+        self.unavailable_buttons = set() if self.overlay_mode else {'terminal'}
+        if sys.platform == 'darwin':
+            self.unavailable_buttons.add('music')
+        self.position_file = POSITION_FILE.with_name('position-gtk.json' if self.overlay_mode else 'position-window.json')
         self._restore_position()
 
         self.fixed = Gtk.Fixed()
         self.places, self.motion, self.tweens = {}, {}, {}
-        self.set_child(self.fixed)
+        if self.overlay_mode:
+            self.set_child(self.fixed)
+        else:
+            # Keep moving children out of the window's minimum size calculation.
+            canvas = Gtk.DrawingArea()
+            canvas.connect('resize', lambda *_: GLib.idle_add(self.layout))
+            stage = Gtk.Overlay(child=canvas)
+            stage.add_overlay(self.fixed)
+            stage.set_clip_overlay(self.fixed, True)
+            self.set_child(stage)
         self._build_pet()
         self._build_toolbar()
         self._build_panel()
@@ -223,7 +246,9 @@ class PetWindow(Gtk.ApplicationWindow):
         prefs.save(self.settings)
 
     def _sync_toolbar(self):
-        order = self.settings['toolbar']
+        order = [key for key in self.settings['toolbar'] if key not in self.unavailable_buttons]
+        if not order:
+            order = ['notes']
         if order == self._shown_buttons:
             return
         self._shown_buttons = order.copy()
@@ -348,6 +373,8 @@ class PetWindow(Gtk.ApplicationWindow):
         return monitor or self.get_display().get_monitors().get_item(0)
 
     def _area(self):
+        if not self.overlay_mode:
+            return self.fixed.get_width() or 560, self.fixed.get_height() or 620
         width, height = self.get_width(), self.get_height()
         if not width:
             geometry = self._monitor().get_geometry()
@@ -356,13 +383,13 @@ class PetWindow(Gtk.ApplicationWindow):
 
     def _restore_position(self):
         try:
-            saved = json.loads(POSITION_FILE.with_name('position-gtk.json').read_text())
+            saved = json.loads(self.position_file.read_text())
         except (OSError, ValueError):
             saved = {}
         monitors = self.get_display().get_monitors()
         for i in range(monitors.get_n_items()):
             monitor = monitors.get_item(i)
-            if monitor.get_connector() == saved.get('monitor'):
+            if self.overlay_mode and monitor.get_connector() == saved.get('monitor'):
                 LayerShell.set_monitor(self, monitor)
                 self._pinned_monitor = monitor
         self.pet_x, self.pet_y = saved.get('x'), saved.get('y')
@@ -370,7 +397,7 @@ class PetWindow(Gtk.ApplicationWindow):
     def save_position(self):
         try:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
-            POSITION_FILE.with_name('position-gtk.json').write_text(json.dumps(
+            self.position_file.write_text(json.dumps(
                 {'monitor': self._monitor().get_connector(), 'x': round(self.pet_x), 'y': round(self.pet_y)}))
         except OSError:
             pass
@@ -524,11 +551,15 @@ class PetWindow(Gtk.ApplicationWindow):
 
     def _realized(self, *_):
         # GTK may reset the input region on resize, so reapply it after every frame.
+        if not self.overlay_mode:
+            return
         self.get_surface().set_input_region(cairo.Region())
         self.get_frame_clock().connect('after-paint', lambda *_: self.update_input_region(force=True))
         GLib.idle_add(self.layout)
 
     def update_input_region(self, force=False):
+        if not self.overlay_mode:
+            return False
         surface = self.get_surface()
         if not surface:
             return False
@@ -598,7 +629,8 @@ class PetWindow(Gtk.ApplicationWindow):
     def _context_menu(self, gesture, _n, x, y):
         menu = Gio.Menu()
         for label, action in (('Hide', 'app.hide'), ('Settings', 'app.settings'), ('Quit Orbit', 'app.quit')):
-            menu.append(label, action)
+            if self.overlay_mode or action != 'app.hide':
+                menu.append(label, action)
         popover = Gtk.PopoverMenu.new_from_model(menu)
         popover.set_parent(self.sprite)
         rect = Gdk.Rectangle()
@@ -791,8 +823,9 @@ class PetWindow(Gtk.ApplicationWindow):
             self.layout()
             self._open_terminal()
             view = None  # Kitty provides its own Wayland surface.
-        keyboard = LayerShell.KeyboardMode.ON_DEMAND if view in ('chat', 'notes', 'usage', 'music') else LayerShell.KeyboardMode.NONE
-        LayerShell.set_keyboard_mode(self, keyboard)
+        if self.overlay_mode:
+            keyboard = LayerShell.KeyboardMode.ON_DEMAND if view in ('chat', 'notes', 'usage', 'music') else LayerShell.KeyboardMode.NONE
+            LayerShell.set_keyboard_mode(self, keyboard)
         if view:
             self.panel.set_visible(True)
             self.layout()
@@ -1196,6 +1229,8 @@ class PetWindow(Gtk.ApplicationWindow):
 
     def summon(self, x, y):
         """Drop a flea at global logical coordinates (from hyprctl cursorpos)."""
+        if not self.overlay_mode:
+            return False
         monitors = self.get_display().get_monitors()
         for i in range(monitors.get_n_items()):
             monitor = monitors.get_item(i)

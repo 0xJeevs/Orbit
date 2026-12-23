@@ -1,14 +1,16 @@
 # Contributing
 
-Use Linux with a Hyprland Lua session and the dependencies in the [installation guide](README.md#install). Run Orbit directly from the checkout with `./start.sh`. Quit any installed instance from the tray first. A second launch toggles the existing pet.
+Follow the [installation guide](README.md#install) for Linux or macOS. Quit any running instance and use `./start.sh --windowed` to test the portable UI. Use `./start.sh` inside a Hyprland Lua session to test the overlay.
 
 ## Checks
 
 ```sh
 python3 install.py --check
 python3 -m unittest discover -s tests -p '*_test.py'
+python3 tests/ui/windowed_gtk.py
 python3 tests/ui/notes_gtk.py
 python3 tests/ui/usage_gtk.py
+# Linux desktop services
 dbus-run-session -- python3 tests/ui/music_gtk.py
 git diff --check
 ```

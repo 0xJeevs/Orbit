@@ -39,7 +39,8 @@ class OrbitApp(Gtk.Application):
         # Scale the stylesheet with the UI factor (see window.set_ui_scale).
         monitors = Gdk.Display.get_default().get_monitors()
         scale = max((monitors.get_item(i).get_scale() for i in range(monitors.get_n_items())), default=1)
-        factor = float(os.environ.get('ORBIT_UI_SCALE') or 1 / scale)
+        default_scale = 1 / scale if os.environ.get('ORBIT_MODE') == 'hyprland' else 1
+        factor = float(os.environ.get('ORBIT_UI_SCALE') or default_scale)
         set_ui_scale(factor)
         text = (ROOT / 'src/orbit/style.css').read_text()
         text = re.sub(r'(-?\d+(?:\.\d+)?)px', lambda m: '%gpx' % round(float(m[1]) * factor, 2), text)
@@ -47,15 +48,21 @@ class OrbitApp(Gtk.Application):
         css.load_from_string(text)
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
         self.hold()
-        self._listen()
+        if os.environ.get('ORBIT_MODE') == 'hyprland':
+            self._listen()
 
     def do_activate(self):
-        # A second launch toggles visibility.
+        # A second launch raises a normal window or toggles the overlay.
         if self.window:
-            self.toggle(not self.window.get_visible())
+            if self.window.overlay_mode:
+                self.toggle(not self.window.get_visible())
+            else:
+                self.window.present()
             return
         self.window = PetWindow(self)
         self.window.present()
+        if not self.window.overlay_mode:
+            return
         try:
             self.tray = Tray(self.window.settings['petName'] + ' · your agent companion', [
                 ('Show companion', lambda: self.toggle(True)), ('Hide companion', lambda: self.toggle(False)),
@@ -70,10 +77,12 @@ class OrbitApp(Gtk.Application):
             self.window.notes.flush()
             self.window.save_position()
             self.window.feed.save()
-        try:
-            os.unlink(control_path())
-        except OSError:
-            pass
+        if hasattr(self, '_server'):
+            self._server.close()
+            try:
+                os.unlink(control_path())
+            except OSError:
+                pass
         Gtk.Application.do_shutdown(self)
 
     def toggle(self, visible):

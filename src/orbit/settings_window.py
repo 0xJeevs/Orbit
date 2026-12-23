@@ -190,6 +190,8 @@ class SettingsWindow(Gtk.Window):
             group.append(_row(label, scale))
         for key, label in (('animations', 'Play animations'), ('dance', 'Dance to music'),
                            ('controls', 'Always show controls')):
+            if key == 'dance' and 'music' in self.pet.unavailable_buttons:
+                continue
             switch = Gtk.Switch(active=self.settings[key])
             switch.connect('notify::active', lambda s, _p, k=key: self.changed(k, s.get_active(), True))
             group.append(_row(label, switch))
@@ -205,6 +207,8 @@ class SettingsWindow(Gtk.Window):
                 ('hoverDelay', 'Hover delay', [(400, 'Short'), (750, 'Medium'), (1200, 'Long')]),
                 ('completionMinutes', 'Keep recent tasks for', [(5, '5 minutes'), (10, '10 minutes'), (30, '30 minutes'), (60, '1 hour')]),
                 ('harness', 'Default agent', HARNESSES)):
+            if key in ('musicBar', 'preferredPlayer') and 'music' in self.pet.unavailable_buttons:
+                continue
             group.append(_row(label, _choice(options, self.settings[key], lambda v, k=key: self.changed(k, v, True))))
         flea = Gtk.Box(spacing=8)
         spins = [Gtk.SpinButton.new_with_range(1, 240, 1) for _ in range(2)]
@@ -213,7 +217,8 @@ class SettingsWindow(Gtk.Window):
             spin.connect('value-changed', lambda *_: self.changed('fleaMinutes', sorted(round(s.get_value()) for s in spins)))
         for item in (spins[0], _label('to'), spins[1], _label('min')):
             flea.append(item)
-        group.append(_row('Random flea interval', flea, 'Press Win + Y to drop a flea at your cursor.'))
+        hint = 'Press Win + Y to drop a flea at your cursor.' if self.pet.overlay_mode else None
+        group.append(_row('Random flea interval', flea, hint))
         return page
 
     def _toolbar(self):
@@ -226,6 +231,8 @@ class SettingsWindow(Gtk.Window):
         page.append(_label('Keep at least one button enabled. Usage shows only providers with recent limits.',
                            'muted', wrap=True))
         self._render_toolbar()
+        if not self.pet.overlay_mode:
+            return page
         title = Gtk.Box(spacing=8)
         title.append(_label('Terminal size', 'section-label', hexpand=True))
         title.append(_button('Reset size', self._reset_terminal_size, 'link-button'))
@@ -252,6 +259,10 @@ class SettingsWindow(Gtk.Window):
             scale.set_value(prefs.DEFAULTS[key])
 
     def _set_toolbar(self, keys):
+        # Keep desktop-specific preferences when editing in another mode.
+        for index, key in enumerate(self.settings['toolbar']):
+            if key in self.pet.unavailable_buttons and key not in keys:
+                keys.insert(index, key)
         self.changed('toolbar', keys, True)
         self._render_toolbar()
 
@@ -259,8 +270,9 @@ class SettingsWindow(Gtk.Window):
         for parent in (self.toolbar_preview, self.toolbar_rows):
             while child := parent.get_first_child():
                 parent.remove(child)
-        enabled = self.settings['toolbar']
-        order = enabled + [k for k in prefs.TOOLBAR if k not in enabled]
+        unavailable = self.pet.unavailable_buttons
+        enabled = [k for k in self.settings['toolbar'] if k not in unavailable] or ['notes']
+        order = enabled + [k for k in prefs.TOOLBAR if k not in enabled and k not in unavailable]
         for index, key in enumerate(order):
             icon, title = prefs.TOOLBAR[key]
             path = str(prefs.ROOT / f'assets/icons/ui/{icon}.svg')
@@ -284,7 +296,7 @@ class SettingsWindow(Gtk.Window):
             self.toolbar_rows.append(row)
 
     def _move_button(self, index, direction):
-        keys = self.settings['toolbar'].copy()
+        keys = [k for k in self.settings['toolbar'] if k not in self.pet.unavailable_buttons]
         target = index + direction
         keys[index], keys[target] = keys[target], keys[index]
         self._set_toolbar(keys)

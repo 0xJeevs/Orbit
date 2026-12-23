@@ -1,6 +1,7 @@
 """Per-user locations, Hyprland configuration and optional agent hooks."""
 import json
 import os
+import platform
 import re
 import shlex
 import subprocess
@@ -13,7 +14,10 @@ DATA = Path(os.environ.get('XDG_DATA_HOME', HOME / '.local/share'))
 STATE = Path(os.environ.get('XDG_STATE_HOME', HOME / '.local/state')) / 'agent-pet'
 APP = DATA / 'orbit/app'
 COMMAND = HOME / '.local/bin/orbit'
-DESKTOP = DATA / 'applications/foundation.orbit.AgentPet.desktop'
+MACOS = platform.system() == 'Darwin'
+DESKTOP = HOME / 'Applications/Orbit.app' if MACOS else DATA / 'applications/foundation.orbit.AgentPet.desktop'
+AUTOSTART = (HOME / 'Library/LaunchAgents/foundation.orbit.AgentPet.plist' if MACOS
+             else CONFIG / 'autostart/foundation.orbit.AgentPet.desktop')
 MANIFEST = STATE / 'install.json'
 LEGACY = STATE / 'portable-install.json'
 START, END = '-- BEGIN Orbit', '-- END Orbit'
