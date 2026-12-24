@@ -12,7 +12,7 @@ Choose a graphical desktop with Python 3.11+, GTK 4.14+, PyGObject, Pycairo and 
 | Hyprland with Lua and GTK4 Layer Shell | Transparent, click-through overlay with **Win + Y**, tray controls and optional Kitty docking | Applications menu and Hyprland startup hook |
 | macOS with GTK 4 | Resizable window with a Settings button | `~/Applications/Orbit.app` and a per-user LaunchAgent |
 
-Windowed mode keeps the pet, animations, toolbar and panels inside one window. Music controls depend on Linux desktop services. The macOS installer and window are experimental. The bundle and login files have been tested in a simulated installation, and native Mac testing is still needed.
+Windowed mode keeps the pet, animations, toolbar and panels inside one window. Music controls and the notification inbox depend on Linux desktop services. The macOS installer and window are experimental. The bundle and login files have been tested in a simulated installation, and native Mac testing is still needed.
 
 ### 1. Install dependencies
 
@@ -57,8 +57,8 @@ If your system packages meet the version requirements, use them directly. Otherw
 ### 2. Get and install Orbit
 
 ```sh
-git clone --branch add-on https://github.com/Hydra-Official/Project-Alpha.git
-cd Project-Alpha
+git clone --branch main https://github.com/0xJeevs/Orbit.git
+cd Orbit
 python3 install.py --check
 python3 install.py
 ```
@@ -110,6 +110,8 @@ In windowed mode, click **Settings** in the title bar or right-click the pet. Dr
 - Click the pet to toggle the toolbar. Dragging the pet keeps the toolbar open or collapsed as you left it.
 - Open a panel to reveal the small pin at the left end of the toolbar. Click it to keep the panel open when you drag the pet or use **Win + Y**. The pin turns mint and the panel follows the pet. One pin setting covers Quick notes, Usage, Music, Terminal, Message and task notifications. Orbit remembers it across restarts. Click the pin again to unpin.
 - Right-click the pet and choose **Settings → Toolbar**. Use the switches to show or hide buttons and the arrows to change their order. To replace **Quick notes**, turn on **Message** and turn off **Quick notes**. Message opens the conversation picker and composer. Your notes stay saved.
+- On Linux, click the **Message inbox** envelope beside Music to see new Discord, WhatsApp and Gmail desktop notifications. Enable desktop notifications in each app or browser. Browser alerts must identify the site. Filter by service and click **Open** or a preview to visit its web app. The badge counts unseen alerts in Orbit. **Clear** removes previews from the current filter only and leaves your accounts unchanged.
+- Orbit keeps up to 50 previews in memory while the button is enabled. Turning off **Message inbox** in **Settings → Toolbar** stops listening and clears the previews. Orbit needs permission to monitor the desktop notification calls on the session bus. It does not retrieve account history.
 - On Linux, click **Music** to see the track and artist, skip tracks, or play and pause an MPRIS-compatible desktop player or browser. Orbit follows a playing source automatically. If you customized the toolbar, enable **Music** under **Settings → Toolbar**.
 - **Settings → General → Music seek bar** lets you choose **Music first**, **Usage first**, or **Off**. Click or drag the collapsed line to seek. Orbit shows progress only for tracks with a known duration. Players without seeking support show a read-only line. **Preferred music player** prioritizes one app when multiple apps are playing. Open your player before opening Settings to see it in the list.
 - While media plays, an idle pet dances even with the panel closed. Agent activity, walking and dragging take priority. Turn off **Settings → General → Dance to music** to keep other animations running.
@@ -128,6 +130,32 @@ In windowed mode, click **Settings** in the title bar or right-click the pet. Dr
 - Right-click the pet for **Settings** or **Quit Orbit**. The Hyprland overlay also offers **Hide**. To reset its position, open **Settings → General → Reset position**. On Hyprland, click the tray icon or run `orbit` again to toggle visibility.
 - The notification button opens a collapsed stack; scroll over it to cycle cards, or choose **Show all**.
 - On Hyprland, **Win + Y** on another monitor moves the overlay to that monitor.
+
+### Download notifications
+
+Click **Downloads** beside the inbox to see transfers, speed, and the 20 most recent results. **Open** launches a finished file. **Folder** opens the system Downloads folder. **Clear** forgets the recent entries and leaves files alone. Turn **Settings → Toolbar → Downloads** off to stop monitoring and clear the list. Turn it on to start again.
+
+- Orbit watches new files in the system Downloads folder and the Telegram and torrent locations below while running. It ignores existing files until a partial transfer changes. A partial file such as `.crdownload` or `.part` normally becomes **Complete** when renamed. If it disappears without a final file, Orbit shows **Interrupted**.
+- Direct writes from `curl`, `wget` and other apps show **Saved** after four seconds without growth. This is an estimate. A paused write can appear saved, and ordinary copies into Downloads can also appear. Save files in Downloads to track them.
+- The ring spins while a total is unknown. With reported totals it shows combined byte progress. The panel estimates remaining time while a transfer is moving. An idle pet works during transfers and celebrates successful saves. Agent activity and movement take priority.
+- Alerts appear by the pet or in the open panel. On Linux, a hidden overlay or inactive regular window can also send desktop alerts. These may show filenames. Orbit keeps the list in memory and reads file metadata without opening file contents. The folder watcher can see files written by private browser windows too.
+
+#### Telegram and torrents
+
+- **Telegram** appears for files saved in `Downloads/Telegram Desktop` or `Downloads/Telegram`. If Telegram stores media only in its private cache, use **Save As** or enable a download folder in Telegram Desktop. Orbit does not read chats or cache contents.
+- **Torrent** appears for files in `~/Torrents`, `Downloads/Torrents`, `Downloads/torrents` or `Downloads/Torrent`. Orbit also recognizes common partial names such as `.!qB` and `.!ut` in Downloads. Nested torrent directories are included up to 128 watched folders in total. When using WebTorrent CLI, set the output to a watched folder.
+- **Settings → Toolbar → Download folders** lets you choose one extra local folder for each source. Use a dedicated folder since all new files there get that source label. **Reset** removes the extra location. The **Folder** action on a completed item opens its containing folder.
+- For compatible Free Download Manager installations, Orbit reads local BitTorrent job IDs, save locations, titles and completion timestamps from the FDM database under the user data directory. This also tracks jobs outside Downloads, including transfers saved to Videos. Orbit never changes the FDM database. Turn off Downloads to stop both folder and FDM tracking.
+- Telegram and torrent clients can reserve disk space before receiving data. The displayed file size and growth rate may differ from network progress. Without client confirmation, Orbit labels direct torrent writes **Saved** after 15 seconds of inactivity. Exact percentages and time estimates require a reported total.
+
+#### Optional browser progress
+
+For confirmed **Paused**, **Cancelled** and **Failed** states, percentages and time estimates, use the included local extension. A server may omit the total size. The extension requests downloads and native messaging permissions. It passes the filename, byte counts and status to a local helper, skips private browser items and omits URLs. Orbit displays only files in the watched folder. Browser setup is separate from installation.
+
+1. Install or update Orbit. The default extension directory is `~/.local/share/orbit/app/browser`. If you set `XDG_DATA_HOME`, use `$XDG_DATA_HOME/orbit/app/browser`.
+2. **Chrome, Chromium, Brave or Edge** — Open the browser's Extensions page, enable Developer mode, and choose **Load unpacked**. Select the extension directory and copy the displayed extension ID. Run `~/.local/bin/orbit --browser chrome EXTENSION_ID`, replacing `chrome` with `chromium`, `brave` or `edge` as appropriate. Reload the extension.
+3. **Firefox** — Run `~/.local/bin/orbit --browser firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `browser/firefox/manifest.json` inside the installed app. Firefox removes temporary add-ons on restart.
+4. To disconnect, remove the extension in the browser and run `~/.local/bin/orbit --browser chrome --remove` with your browser name. Orbit uninstall also removes managed native host registrations. Sandboxed browser builds may restrict native messaging.
 
 ### Pets and custom assets
 - **Settings → Appearance** lets you choose a sprite pet or customize the robot. Open **Animations → Sprite sheet** to upload a sheet for the selected state and set its frame count and facing.

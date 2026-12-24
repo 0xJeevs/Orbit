@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
+from browser import stage_browser
 from integration import APP, AUTOSTART, COMMAND, DESKTOP, LEGACY, MACOS, MANIFEST, ROOT, reload_config
 
 MARKER = '.orbit-installed'
@@ -20,6 +21,7 @@ FLEA_FILES = ('assets/flea/flea-animated.webp', 'assets/flea/Flea.png')
 def stage(destination):
     """Copy the runtime only, excluding source atlases, tests and caches."""
     files = [Path(name) for name in (
+        'browser/manifest.json', 'browser/progress.js', 'scripts/browser.py',
         'start.sh', 'install.py', 'uninstall.py', 'scripts/install.py', 'scripts/uninstall.py',
         'scripts/integration.py', 'scripts/deploy.py', 'scripts/emit.py', 'scripts/summon.py',
         'scripts/threads.py', 'scripts/agy-usage.py', 'assets/beatrice-legeling/original/LICENSE',
@@ -137,6 +139,7 @@ def deploy(record, edits, configs):
         old, new = Path(tmp) / 'old', Path(tmp) / 'new'
         if not uninstall:
             stage(new)
+            stage_browser(new, record['python'])
             (new / '.orbit-runtime').write_text(record['python'] + '\n' + record['mode'] + '\n')
             if MACOS:
                 mac_bundle(new)

@@ -123,6 +123,23 @@ esac
         self.assertFalse(login.exists())
         self.assertEqual(self.config.read_text().count('SUPER + Y'), 1)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux native messaging paths')
+    def test_browser_registration_is_optional_and_removable(self):
+        self.install('--windowed')
+        manifest = self.home / 'config/google-chrome/NativeMessagingHosts/foundation.orbit.downloads.json'
+        self.assertFalse(manifest.exists())
+        self.run_command(self.command, '--browser', 'chrome', 'invalid', fail=True)
+        self.run_command(self.command, '--browser', 'chrome', 'a' * 32)
+        host = json.loads(manifest.read_text())
+        self.assertEqual(host['allowed_origins'], ['chrome-extension://' + 'a' * 32 + '/'])
+        self.assertTrue(os.access(host['path'], os.X_OK))
+        self.assertTrue((self.app / 'browser/firefox/manifest.json').is_file())
+        self.run_command(self.command, '--browser', 'chrome', '--remove')
+        self.assertFalse(manifest.exists())
+        self.run_command(self.command, '--browser', 'chrome', 'a' * 32)
+        self.run_command(self.command, '--uninstall')
+        self.assertFalse(manifest.exists())
+
     def test_macos_bundle_and_login_files(self):
         def mac(script, *flags):
             return self.run_command(sys.executable, '-c',

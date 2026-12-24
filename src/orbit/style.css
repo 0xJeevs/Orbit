@@ -187,7 +187,35 @@ window.orbit scale.seek-bar slider {
   opacity: 0; min-width: 0; min-height: 0; margin: 0; padding: 0; border: none;
 }
 
+/* Desktop message inbox */
+window.orbit .messages { background: #242022; padding: 12px; border-radius: 22px; }
+window.orbit .messages .heading { font-size: 17px; font-weight: 700; margin-left: 6px; }
+window.orbit .messages button { padding: 6px 8px; border-radius: 12px; }
+window.orbit .messages button:hover { background: #ffffff12; }
+window.orbit .messages button:disabled { opacity: .4; }
+window.orbit .messages .sources { margin: 8px 0; background: #161516; border-radius: 14px; }
+window.orbit .messages .sources label { font-size: 11px; font-weight: 600; }
+window.orbit .messages .sources button:checked { background: #a4dfc6; }
+window.orbit .messages .sources button:checked label { color: #192a24; }
+window.orbit .messages .quiet { color: #c1bcbf; margin: 18px 8px; font-size: 12px; }
+window.orbit .messages button.message { padding: 10px; margin-top: 4px; background: #ffffff08; }
+window.orbit .messages button.message:hover { background: #ffffff16; }
+window.orbit .messages .service { color: #a4dfc6; font-size: 11px; }
+window.orbit .messages .subject { margin: 3px 0; font-weight: 600; }
+window.orbit .messages .preview { color: #d1cdd0; font-size: 12px; }
+
 window.orbit.windowed { background: #14171f; }
 window.orbit.windowed > headerbar { background: #202531; padding: 6px 12px; }
 window.orbit.windowed headerbar button { padding: 6px 12px; border-radius: 8px; }
 window.orbit.windowed headerbar button:hover { background: #384156; }
+
+window.orbit .downloads { background: #242022; padding: 12px; border-radius: 20px; }
+window.orbit .downloads .heading { font-size: 16px; font-weight: 700; }
+window.orbit .downloads button { padding: 5px 8px; border-radius: 10px; color: #a4dfc6; }
+window.orbit .downloads button:hover { background: #ffffff12; }
+window.orbit .downloads button:disabled { opacity: .4; }
+window.orbit .downloads .transfer { background: #ffffff0a; padding: 9px; border-radius: 12px; }
+window.orbit .downloads .detail { color: #c1bcbf; font-size: 12px; }
+window.orbit .downloads progressbar trough { background: #ffffff1c; min-height: 4px; border-radius: 4px; }
+window.orbit .downloads progressbar progress { background: #a4dfc6; min-height: 4px; border-radius: 4px; }
+window.orbit .download-notice { background: #242022; color: #a4dfc6; border-radius: 12px; padding: 8px 12px; }

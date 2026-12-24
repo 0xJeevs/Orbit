@@ -231,6 +231,21 @@ class SettingsWindow(Gtk.Window):
         page.append(_label('Keep at least one button enabled. Usage shows only providers with recent limits.',
                            'muted', wrap=True))
         self._render_toolbar()
+        page.append(_label('Download folders', 'section-label'))
+        folders = _box(css_classes=['panel'])
+        page.append(folders)
+        self.download_labels = {}
+        for key, title in [('telegram', 'Telegram'), ('torrent', 'Torrent')]:
+            actions = Gtk.Box(spacing=6)
+            label = _label('', 'muted', max_width_chars=22, ellipsize=3)
+            self.download_labels[key] = label
+            actions.append(label)
+            actions.append(_button('Choose folder', lambda k=key: self._choose_download_folder(k)))
+            actions.append(_button('Reset', lambda k=key: self._download_folder(k, '')))
+            folders.append(_row(title, actions))
+            self._folder_label(key)
+        page.append(_label('Choose extra save locations. Reset keeps automatic detection. Turn off Downloads to stop monitoring.',
+                           'muted', wrap=True))
         if not self.pet.overlay_mode:
             return page
         title = Gtk.Box(spacing=8)
@@ -253,6 +268,33 @@ class SettingsWindow(Gtk.Window):
         page.append(sizes)
         page.append(_label('Kitty fits the space above or below the toolbar.', 'muted'))
         return page
+
+    def _folder_label(self, key):
+        path = self.settings['downloadFolders'].get(key, 'Automatic')
+        self.download_labels[key].set_text(path)
+        self.download_labels[key].set_tooltip_text(path)
+
+    def _choose_download_folder(self, key):
+        def selected(dialog, result):
+            try:
+                path = dialog.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            if not path or Path(path).resolve() in (Path.home(), Path('/')) or Path(path).is_symlink():
+                Gtk.AlertDialog(message='Choose a dedicated local download folder.').show(self)
+                return
+            self._download_folder(key, path)
+
+        Gtk.FileDialog(title=f'Choose {key} download folder').select_folder(self, None, selected)
+
+    def _download_folder(self, key, path):
+        folders = dict(self.settings['downloadFolders'])
+        if path:
+            folders[key] = path
+        else:
+            folders.pop(key, None)
+        self.changed('downloadFolders', folders, True)
+        self._folder_label(key)
 
     def _reset_terminal_size(self):
         for key, scale in self.terminal_scales.items():

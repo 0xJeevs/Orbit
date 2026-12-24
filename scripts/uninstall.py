@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from browser import removal_edits
 from deploy import deploy
 from integration import hook_edits, installation, remove_block
 
@@ -17,6 +18,7 @@ def main():
         return
     config = Path(record['config']) if record.get('config') else None
     edits = hook_edits(record, False) if record.get('hooks') else {}
+    edits.update(removal_edits())
     if config and config.is_file():
         edits[config] = remove_block(config.read_text())
     deploy(None, edits, {config} if config else set())

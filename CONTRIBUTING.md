@@ -8,10 +8,13 @@ Follow the [installation guide](README.md#install) for Linux or macOS. Quit any 
 python3 install.py --check
 python3 -m unittest discover -s tests -p '*_test.py'
 python3 tests/ui/windowed_gtk.py
+python3 tests/ui/downloads_gtk.py
+node tests/downloads_browser.cjs
 python3 tests/ui/notes_gtk.py
 python3 tests/ui/usage_gtk.py
 # Linux desktop services
 dbus-run-session -- python3 tests/ui/music_gtk.py
+dbus-run-session -- python3 tests/ui/inbox_gtk.py
 git diff --check
 ```
 

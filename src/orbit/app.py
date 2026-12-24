@@ -29,10 +29,18 @@ class OrbitApp(Gtk.Application):
         self.window = None
         for name, callback in (('hide', lambda *_: self.toggle(False)), ('show', lambda *_: self.toggle(True)),
                                ('reset-position', lambda *_: self.window.reset_position()),
-                               ('settings', lambda *_: self.window.show_settings()), ('quit', lambda *_: self.quit())):
+                               ('settings', lambda *_: self.window.show_settings()),
+                               ('downloads', self._show_downloads), ('quit', lambda *_: self.quit())):
             action = Gio.SimpleAction.new(name, None)
             action.connect('activate', callback)
             self.add_action(action)
+
+    def _show_downloads(self, *_):
+        if not self.window:
+            self.do_activate()
+        self.window.present()
+        if 'downloads' in self.window.settings['toolbar']:
+            self.window.open_panel('downloads')
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -73,6 +81,7 @@ class OrbitApp(Gtk.Application):
 
     def do_shutdown(self):
         if self.window:
+            self.window.downloads.enable(False)
             self.window.close_terminal()
             self.window.notes.flush()
             self.window.save_position()

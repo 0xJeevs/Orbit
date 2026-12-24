@@ -23,10 +23,11 @@ elif [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
 fi
 export PYTHONDONTWRITEBYTECODE=1
 case "${1:-}" in
+    --browser) shift; exec "$python" "$here/scripts/browser.py" "$@" ;;
     --uninstall) shift; exec "$python" "$here/uninstall.py" "$@" ;;
     --check) exec "$python" "$here/install.py" "$@" ;;
     --help|-h)
-        echo 'Usage: orbit [--windowed | --check | --uninstall | --help]'
+        echo 'Usage: orbit [--windowed | --browser BROWSER [ID] | --check | --uninstall | --help]'
         exit 0 ;;
     --windowed) mode=windowed; shift ;;
 esac

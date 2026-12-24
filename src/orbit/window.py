@@ -21,6 +21,8 @@ from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E40
 from . import settings as prefs  # noqa: E402
 from .activity import Activity  # noqa: E402
 from .notifications import NotificationFeed, task_key  # noqa: E402
+from .download_panel import Downloads, Ring  # noqa: E402
+from .inbox import Inbox  # noqa: E402
 from .music import MusicPanel  # noqa: E402
 from .notes import NotesPanel  # noqa: E402
 from .paths import POSITION_FILE, ROOT, STATE_DIR  # noqa: E402
@@ -125,7 +127,7 @@ class PetWindow(Gtk.ApplicationWindow):
             self.connect('close-request', lambda *_: app.quit() or True)
         self.unavailable_buttons = set() if self.overlay_mode else {'terminal'}
         if sys.platform == 'darwin':
-            self.unavailable_buttons.add('music')
+            self.unavailable_buttons.update(('music', 'inbox'))
         self.position_file = POSITION_FILE.with_name('position-gtk.json' if self.overlay_mode else 'position-window.json')
         self._restore_position()
 
@@ -201,11 +203,20 @@ class PetWindow(Gtk.ApplicationWindow):
             button.update_property([Gtk.AccessibleProperty.LABEL], [tip])
             self.toolbar_buttons[view] = button
             button.connect('clicked', lambda _b, v=view: self._toggle_view(v))
-            if view == 'cards':
+            if view == 'downloads':
+                overlay = Gtk.Overlay(child=button)
+                self.download_ring = Ring()
+                overlay.add_overlay(self.download_ring)
+                self.toolbar_items[view] = overlay
+            elif view in ('cards', 'inbox'):
                 overlay = Gtk.Overlay(child=button, overflow=Gtk.Overflow.VISIBLE)
-                self.badge = Gtk.Label(css_classes=['badge'], halign=Gtk.Align.END, valign=Gtk.Align.START, visible=False, can_target=False)
-                overlay.add_overlay(self.badge)
-                overlay.set_clip_overlay(self.badge, False)
+                badge = Gtk.Label(css_classes=['badge'], halign=Gtk.Align.END, valign=Gtk.Align.START, visible=False, can_target=False)
+                if view == 'cards':
+                    self.badge = badge
+                else:
+                    self.inbox_badge = badge
+                overlay.add_overlay(badge)
+                overlay.set_clip_overlay(badge, False)
                 overlay.connect('get-child-position', self._badge_position)
                 self.toolbar_items[view] = overlay
             else:
@@ -268,6 +279,12 @@ class PetWindow(Gtk.ApplicationWindow):
         rect.x, rect.y, rect.width, rect.height = overlay.get_width() - width + px(1), -px(7), width, height
         return True
 
+    def _inbox_changed(self, count):
+        self.inbox_badge.set_label(str(count))
+        self.inbox_badge.set_visible(bool(count))
+        if self.panel_view == 'inbox':
+            self.layout()
+
     def _build_panel(self):
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['panel'], visible=False)
         self.panel.set_size_request(PANEL_W, -1)
@@ -286,6 +303,18 @@ class PetWindow(Gtk.ApplicationWindow):
         self.stack.add_named(self.usage_scroll, 'usage')
         self.music = MusicPanel(self.get_application().get_dbus_connection(), self._playback_changed, self.settings['preferredPlayer'])
         self.stack.add_named(self.music, 'music')
+        self.inbox = Inbox(self._inbox_changed)
+        self.inbox_scroll = Gtk.ScrolledWindow(child=self.inbox, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.stack.add_named(self.inbox_scroll, 'inbox')
+        self.inbox.enable(sys.platform != 'darwin' and 'inbox' in self.settings['toolbar'])
+        self.download_notice = Gtk.Label(visible=False, can_target=False, max_width_chars=34,
+                                         ellipsize=Pango.EllipsizeMode.MIDDLE, css_classes=['download-notice'])
+        self.fixed.put(self.download_notice, 0, 0)
+        self.download_timeout = self.download_done = None
+        self.downloads = Downloads(self.download_ring, self._downloads_changed)
+        self.download_scroll = Gtk.ScrolledWindow(child=self.downloads, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.stack.add_named(self.download_scroll, 'downloads')
+        self.downloads.enable('downloads' in self.settings['toolbar'], self.settings['downloadFolders'])
         self.notes = NotesPanel(px)
         self.stack.add_named(self.notes, 'notes')
         self.terminal = None
@@ -454,6 +483,11 @@ class PetWindow(Gtk.ApplicationWindow):
             self.bar_shift = shift
             self.mini_usage.queue_draw()
         self._place(self.toolbar, bar_x, bar_y)
+        if self.download_notice.get_visible():
+            notice_w = self.download_notice.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+            notice_h = self.download_notice.measure(Gtk.Orientation.VERTICAL, notice_w)[1]
+            y = bar_y - notice_h - GAP if above else bar_y + th + GAP
+            self._place(self.download_notice, max(0, min(center - notice_w / 2, width - notice_w)), y)
         if self.terminal and not self.terminal_timer and self._terminal_rect() != self.terminal_rect:
             self.terminal_timer = GLib.timeout_add(16, self._move_terminal)
         # The resting bar morphs into the toolbar: morph 0 is the 32x6 bar, 1 the full toolbar.
@@ -466,7 +500,7 @@ class PetWindow(Gtk.ApplicationWindow):
         if self.panel.get_visible():
             # Size the scrolled views to their content, capped at the room on that side of the pet.
             room = (bar_y - GAP - 8) if above else (height - bar_y - th - GAP - 8)
-            for scroll in (self.cards_scroll, self.usage_scroll):
+            for scroll in (self.cards_scroll, self.usage_scroll, self.inbox_scroll, self.download_scroll):
                 content = scroll.get_child().measure(Gtk.Orientation.VERTICAL, PANEL_W - px(24))[1]
                 # Limits are shown in full; they scroll only when the screen has no room.
                 cap = room - px(10) if scroll is self.usage_scroll else min(PANEL_H, room - 40)
@@ -666,9 +700,13 @@ class PetWindow(Gtk.ApplicationWindow):
         if value['controls'] != self.settings['controls']:
             self.toolbar_pinned = value['controls']
         self.settings = value
+        self.inbox.enable(sys.platform != 'darwin' and 'inbox' in value['toolbar'])
+        self.downloads.enable('downloads' in value['toolbar'], value['downloadFolders'])
+        if 'downloads' not in value['toolbar']:
+            self._hide_download_notice()
         self.music.prefer(value['preferredPlayer'])
         self._read_progress()
-        if self.panel_view in ('notes', 'usage', 'music', 'cards', 'terminal') and self.panel_view not in value['toolbar']:
+        if self.panel_view in ('notes', 'usage', 'music', 'inbox', 'downloads', 'cards', 'terminal') and self.panel_view not in value['toolbar']:
             self.open_panel(None)
         if list(value['fleaMinutes']) != getattr(self, '_flea_range', None):
             self._arm_random_flea()
@@ -693,13 +731,58 @@ class PetWindow(Gtk.ApplicationWindow):
         self.celebrating = False
         self.update_sprite()
 
+    def _downloads_changed(self):
+        if self.panel_view == 'downloads':
+            self.layout()
+
+    def _hide_download_notice(self):
+        self.download_notice.set_visible(False)
+        self.download_done = None
+        if self.download_timeout:
+            GLib.source_remove(self.download_timeout)
+            self.download_timeout = None
+        return False
+
+    def _download_events(self):
+        events = self.downloads.poll()
+        if not events:
+            return
+        self._hide_download_notice()
+        status, path = events[-1]
+        tracker = self.downloads.watch.tracker
+        item = tracker.active.get(path) or next((i for i in tracker.recent if i.path == path), None)
+        origin = f'{item.origin} · ' if item and item.origin else ''
+        text = f'{origin}{status} · {path.name}' if len(events) == 1 else f'Downloads · {len(events)} updates'
+        if any(event in ('Complete', 'Saved') for event, _ in events):
+            self.download_done = ('download', time.monotonic())
+        if not self.get_visible() or (not self.overlay_mode and not self.is_active()):
+            app = self.get_application()
+            if app.get_dbus_connection() and sys.platform != 'darwin':
+                notification = Gio.Notification.new('Orbit · Downloads')
+                notification.set_body(text)
+                notification.set_default_action('app.downloads')
+                app.send_notification('downloads', notification)
+        if not self.panel_view:
+            self.download_notice.set_text(text)
+            self.download_notice.set_visible(True)
+            self.layout()
+        elif self.panel_view != 'downloads':
+            self.show_toast(text)
+        self.download_timeout = GLib.timeout_add(3500, self._hide_download_notice)
+
     def update_sprite(self):
+        state = self.state
+        if state == 'idle':
+            if self.download_done:
+                state = 'done'
+            elif self.downloads.working:
+                state = 'working'
         self.sprite.dancing = (self.music.playing and self.settings['dance'] and self.settings['animations']
-                               and self.state == 'idle' and not self.walking and not self.dragging)
+                               and state == 'idle' and not self.walking and not self.dragging)
         if self.settings['petMode'] != 'sprite':
             self.celebrating = False
             self.sprite.set_robot({'body': self.settings['bodyColor'], 'accent': self.settings['accentColor'],
-                                   'face': self.settings['face'], 'state': self.state}, self.settings['animations'] and not self.dragging)
+                                   'face': self.settings['face'], 'state': state}, self.settings['animations'] and not self.dragging)
             return
         pet = self._active_pet()
         sheets = pet.get('spriteSheets') or {}
@@ -713,15 +796,16 @@ class PetWindow(Gtk.ApplicationWindow):
                 config = self.sprite.config
         # The notification remains recent for 30 seconds. Celebrate its event
         # once, even if another activity interrupts it or the store polls again.
-        if (not config and self.state == 'done' and self.settings['animations']
+        if (not config and state == 'done' and self.settings['animations']
                 and sheets.get('done', {}).get('clips') and sheets.get('idle')):
-            event = max(s['time'] for s in self.sessions if s['status'] == 'done')
+            event = (self.download_done if self.state == 'idle' else
+                     max(s['time'] for s in self.sessions if s['status'] == 'done'))
             if event != self.last_completion:
                 self.last_completion, self.celebrating = event, True
             config = {**sheets['done'], 'event': event} if self.celebrating else sheets['idle']
         else:
             self.celebrating = False
-        config = config or sheets.get(self.state) or sheets.get('idle')
+        config = config or sheets.get(state) or sheets.get('idle')
         original = -1 if (config or {}).get('facing', pet.get('facing')) == 'left' else 1
         self.sprite.set_sprite(config, self.settings['animations'], self.direction * original < 0,
                                once=self.celebrating,
@@ -816,6 +900,8 @@ class PetWindow(Gtk.ApplicationWindow):
             else:
                 button.remove_css_class('active')
         self.panel_view = view
+        if view:
+            self.download_notice.set_visible(False)
         self.pin.set_visible(view is not None)
         self.pin_divider.set_visible(view is not None)
         if view == 'terminal':
@@ -824,7 +910,7 @@ class PetWindow(Gtk.ApplicationWindow):
             self._open_terminal()
             view = None  # Kitty provides its own Wayland surface.
         if self.overlay_mode:
-            keyboard = LayerShell.KeyboardMode.ON_DEMAND if view in ('chat', 'notes', 'usage', 'music') else LayerShell.KeyboardMode.NONE
+            keyboard = LayerShell.KeyboardMode.ON_DEMAND if view in ('chat', 'notes', 'usage', 'music', 'inbox') else LayerShell.KeyboardMode.NONE
             LayerShell.set_keyboard_mode(self, keyboard)
         if view:
             self.panel.set_visible(True)
@@ -898,6 +984,7 @@ class PetWindow(Gtk.ApplicationWindow):
             self._show_progress(None, None)
 
     def _poll(self):
+        self._download_events()
         self._read_progress()
         self.activity.poll()
         self.refresh_state()

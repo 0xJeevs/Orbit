@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 profile = tempfile.TemporaryDirectory()
-os.environ.update(XDG_STATE_HOME=profile.name, ORBIT_MODE='windowed')
+os.environ.update(XDG_STATE_HOME=profile.name, XDG_DATA_HOME=profile.name, ORBIT_MODE='windowed')
 
 from orbit.app import GLib, OrbitApp  # noqa: E402
 from orbit.window import PetWindow  # noqa: E402
@@ -44,6 +44,6 @@ def check():
 
 
 GLib.timeout_add(250, check)
-with patch.object(PetWindow, 'refresh_usage'), patch('orbit.window.Activity.poll'):
+with patch.object(PetWindow, 'refresh_usage'), patch('orbit.window.Activity.poll'), patch('orbit.window.Inbox.enable'):
     app.run([])
 assert passed
