@@ -2,6 +2,8 @@
 
 Orbit is a GTK 4 desktop companion for Linux and macOS. Pick Hornet, the Knight, Beatrice or the built-in robot, or import your own sprite animations. The pet reflects activity from Claude Code, Codex CLI, Codex Desktop and AGY CLI. Click it for notes, usage meters, messages and task cards.
 
+![Orbit’s Animations tab showing the Knight sprint preview and speed controls for four running clips](docs/screenshots/orbit-animations.png)
+
 ## Install
 
 Choose a graphical desktop with Python 3.11+, GTK 4.14+, PyGObject, Pycairo and markdown-it-py. Orbit installs for the current user. Run the installer as yourself. Only the Linux system package commands need administrator privileges.
@@ -134,6 +136,10 @@ In windowed mode, click **Settings** in the title bar or right-click the pet. Dr
 ### Download notifications
 
 Click **Downloads** beside the inbox to see transfers, speed, and the 20 most recent results. **Open** launches a finished file. **Folder** opens the system Downloads folder. **Clear** forgets the recent entries and leaves files alone. Turn **Settings → Toolbar → Downloads** off to stop monitoring and clear the list. Turn it on to start again.
+
+![The Knight beneath the Downloads panel, with an active transfer and completed Telegram and torrent files](docs/screenshots/orbit-downloads.png)
+
+*Sample transfers show the progress ring, estimated time remaining and completed files.*
 
 - Orbit watches new files in the system Downloads folder and the Telegram and torrent locations below while running. It ignores existing files until a partial transfer changes. A partial file such as `.crdownload` or `.part` normally becomes **Complete** when renamed. If it disappears without a final file, Orbit shows **Interrupted**.
 - Direct writes from `curl`, `wget` and other apps show **Saved** after four seconds without growth. This is an estimate. A paused write can appear saved, and ordinary copies into Downloads can also appear. Save files in Downloads to track them.
