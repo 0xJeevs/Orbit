@@ -16,12 +16,45 @@ def details(item):
     if item.total:
         text[1] += ' / ' + GLib.format_size(item.total)
         text.append(f'{int(item.fraction * 100)}%')
+    elif item.status == 'Downloading':
+        text.append('Size unknown')
     if item.rate and item.status == 'Downloading':
         text.append(f'{GLib.format_size(int(item.rate))}/s')
         if item.total > item.size:
             seconds = math.ceil((item.total - item.size) / item.rate)
             text.append(f'{seconds // 60}m {seconds % 60}s left' if seconds >= 60 else f'{seconds}s left')
     return '  ·  '.join(text)
+
+
+class TransferBar(Gtk.ProgressBar):
+    """Use activity mode until the source reports a total byte count."""
+
+    def __init__(self, name):
+        super().__init__(pulse_step=.05)
+        self.update_property([Gtk.AccessibleProperty.LABEL], [f'Download progress for {name}'])
+        self.tick = None
+        self.last_pulse = 0
+
+    def update(self, item):
+        moving = item.status == 'Downloading'
+        self.set_sensitive(moving)
+        if moving and item.fraction is None:
+            if self.tick is None:
+                self.pulse()
+                self.tick = self.add_tick_callback(self._pulse)
+        else:
+            if self.tick is not None:
+                self.remove_tick_callback(self.tick)
+                self.tick = None
+            self.set_fraction(item.fraction or 0)
+
+    @staticmethod
+    def _pulse(widget, clock):
+        now = clock.get_frame_time()
+        if now - widget.last_pulse >= 100_000:
+            widget.pulse()
+            widget.last_pulse = now
+        return True
 
 
 class Ring(Gtk.DrawingArea):
@@ -62,6 +95,8 @@ class Downloads(Gtk.Box):
         self.watch = DownloadWatch()
         self.ring, self.changed = ring, changed
         self.signature = None
+        self.active_rows = {}
+        self.layout_key = None
         header = Gtk.Box(spacing=6)
         self.heading = Gtk.Label(label='Downloads', xalign=0, hexpand=True, css_classes=['heading'])
         header.append(self.heading)
@@ -116,16 +151,27 @@ class Downloads(Gtk.Box):
         tracker = self.watch.tracker
         active = list(tracker.active.values()) if tracker else []
         items = active + (tracker.recent if tracker else [])
-        signature = [(i.path, details(i)) for i in items]
+        signature = [(i.path, details(i), i.fraction) for i in items]
         if self.signature == (signature, self.watch.error, bool(tracker)):
             return
         self.signature = (signature, self.watch.error, bool(tracker))
         self.ring.update(tracker)
         self.heading.set_text(f'Downloads · {len(active)}' if active else 'Downloads')
         self.clear.set_sensitive(bool(tracker and tracker.recent))
+        # Keep active bars mapped as sizes change so pulses don't restart every second.
+        layout_key = ([item.path for item in active], signature[len(active):], self.watch.error)
+        if self.layout_key == layout_key:
+            for item in active:
+                bar, label = self.active_rows[item.path]
+                bar.update(item)
+                label.set_text(details(item))
+            self.changed()
+            return
+        self.layout_key = layout_key
+        self.active_rows.clear()
         while child := self.rows.get_first_child():
             self.rows.remove(child)
-        for item, (_, text) in zip(items, signature):
+        for index, (item, (_, text, _)) in enumerate(zip(items, signature)):
             row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=['transfer'])
             line = Gtk.Box(spacing=4)
             line.append(Gtk.Label(label=item.path.name, xalign=0, hexpand=True, max_width_chars=24,
@@ -139,9 +185,13 @@ class Downloads(Gtk.Box):
                 button.connect('clicked', self._open, item.path)
                 line.append(button)
             row.append(line)
-            if item.total and item.status == 'Downloading':
-                row.append(Gtk.ProgressBar(fraction=item.fraction))
-            row.append(Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=38, css_classes=['detail']))
+            label = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=38, css_classes=['detail'])
+            if index < len(active):
+                bar = TransferBar(item.path.name)
+                bar.update(item)
+                row.append(bar)
+                self.active_rows[item.path] = bar, label
+            row.append(label)
             self.rows.append(row)
         self.message.set_text(self.watch.error or ('' if items else 'New downloads, Telegram files and torrents will appear here.'))
         self.message.set_visible(bool(self.message.get_text()))

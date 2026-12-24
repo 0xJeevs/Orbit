@@ -216,6 +216,6 @@ window.orbit .downloads button:hover { background: #ffffff12; }
 window.orbit .downloads button:disabled { opacity: .4; }
 window.orbit .downloads .transfer { background: #ffffff0a; padding: 9px; border-radius: 12px; }
 window.orbit .downloads .detail { color: #c1bcbf; font-size: 12px; }
-window.orbit .downloads progressbar trough { background: #ffffff1c; min-height: 4px; border-radius: 4px; }
-window.orbit .downloads progressbar progress { background: #a4dfc6; min-height: 4px; border-radius: 4px; }
+window.orbit .downloads progressbar trough { background: #ffffff26; min-height: 7px; border: none; border-radius: 6px; }
+window.orbit .downloads progressbar progress { background: #a4dfc6; min-height: 7px; min-width: 0; margin: 0; padding: 0; border: none; border-radius: 6px; }
 window.orbit .download-notice { background: #242022; color: #a4dfc6; border-radius: 12px; padding: 8px 12px; }

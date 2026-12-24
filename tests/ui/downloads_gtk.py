@@ -45,10 +45,24 @@ def check():
             assert panel.working
             w.toolbar_buttons['downloads'].emit('clicked')
             assert w.panel_view == 'downloads'
+            bar, label = panel.active_rows[final]
+            assert bar.tick is not None and 'Size unknown' in label.get_text()
+            transfer = tracker.active[final]
+            transfer.total = 20
+            panel.render()
+            assert bar.tick is None and bar.get_fraction() == .25
+            assert '25%' in label.get_text()
+            transfer.status = 'Paused'
+            panel.render()
+            assert not bar.get_sensitive() and bar.get_fraction() == .25
+            transfer.status, transfer.total = 'Downloading', 0
+            panel.render()
+            assert bar.tick is not None
             part.rename(final)
             step = 2
         elif step == 2 and tracker.recent:
             assert tracker.recent[0].status == 'Complete'
+            assert not panel.active_rows
             assert not w.download_ring.get_visible()
             assert w.download_done
             panel.clear.emit('clicked')
@@ -63,6 +77,8 @@ def check():
         elif step == 3 and len(tracker.active) == 2:
             assert {item.origin for item in tracker.active.values()} == {'Torrent', 'Telegram'}
             assert len(panel.watch.monitors) == 4
+            assert len(panel.active_rows) == 2
+            assert all(bar.tick is not None for bar, _ in panel.active_rows.values())
             w.apply_settings({**w.settings, 'toolbar': ['notes']})
             assert not panel.watch.tracker and not panel.watch.endpoint.exists()
             assert w.panel_view is None

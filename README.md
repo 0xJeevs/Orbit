@@ -143,7 +143,7 @@ Click **Downloads** beside the inbox to see transfers, speed, and the 20 most re
 
 - Orbit watches new files in the system Downloads folder and the Telegram and torrent locations below while running. It ignores existing files until a partial transfer changes. A partial file such as `.crdownload` or `.part` normally becomes **Complete** when renamed. If it disappears without a final file, Orbit shows **Interrupted**.
 - Direct writes from `curl`, `wget` and other apps show **Saved** after four seconds without growth. This is an estimate. A paused write can appear saved, and ordinary copies into Downloads can also appear. Save files in Downloads to track them.
-- The ring spins while a total is unknown. With reported totals it shows combined byte progress. The panel estimates remaining time while a transfer is moving. An idle pet works during transfers and celebrates successful saves. Agent activity and movement take priority.
+- Each active download has a progress bar. When the total size is unknown, the bar pulses and the toolbar ring spins. When the total is known, the bar fills and shows a percentage. With reported totals it shows combined byte progress. The panel estimates remaining time while a transfer is moving. An idle pet works during transfers and celebrates successful saves. Agent activity and movement take priority.
 - Alerts appear by the pet or in the open panel. On Linux, a hidden overlay or inactive regular window can also send desktop alerts. These may show filenames. Orbit keeps the list in memory and reads file metadata without opening file contents. The folder watcher can see files written by private browser windows too.
 
 #### Telegram and torrents
